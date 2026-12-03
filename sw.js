@@ -1,10 +1,10 @@
-const CACHE = 'mass-builder-v82';
+const CACHE = 'mass-builder-v83';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './app.js',
-  './data.js',
+  './app.js?v=8.3',
+  './data.js?v=8.3',
   './icon-192.png',
   './icon-512.png'
 ];
@@ -12,7 +12,7 @@ const ASSETS = [
 // Установка: кешируем файлы
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).catch(() => {})
+    caches.open(CACHE).then(c => c.addAll(ASSETS))
   );
   self.skipWaiting();
 });
@@ -31,7 +31,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
-    caches.match(e.request).then(r => {
+    caches.open(CACHE).then(c => c.match(e.request)).then(r => {
       if (r) return r;
       return fetch(e.request).then(resp => {
         if (!resp.ok) return resp;
