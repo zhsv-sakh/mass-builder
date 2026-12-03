@@ -1941,6 +1941,7 @@ function openMenu(){
     safeSet('pcHeight', tp.height || '');
     safeSet('pcTarget', tp.target || '');
     safeSet('pcWeight', tp.weight || '');
+   safeSet('pcStartWeight', tp.startWeight || '');
     const sel = document.getElementById('pcGoal');
     if(sel) sel.value = tp.goal || 'gain';
 
@@ -1956,7 +1957,8 @@ function openMenu(){
     document.getElementById('pGoal').value = p.goal || 'gain';
     document.getElementById('pTarget').value = p.target;
    document.getElementById('pWeight').value = p.weight || 67.5;
-    document.getElementById('pStartWeight').value = p.startWeight || p.weight || 67.5;
+    const pStartEl = document.getElementById('pStartWeight');
+    if(pStartEl) pStartEl.value = p.startWeight || p.weight || 67.5;
     document.getElementById('pTheme').value = p.theme || 'dark';
     document.getElementById('pShift').value = p.shift || 0;
     updateBackupInfo();
