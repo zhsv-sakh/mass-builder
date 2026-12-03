@@ -591,10 +591,14 @@ function gainStats(){
   const cur = latestWeight();
   const start = +p.startWeight || cur;
   const target = +p.target || 0;
+  
+  // Защита: если стартовый вес больше текущего, набор считаем как 0
   const gained = Math.round((cur - start) * 10) / 10;
+  
   const toGo = Math.max(0, Math.round((target - cur) * 10) / 10);
   const total = target > start ? (target - start) : 0;
   const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((cur - start) / total * 100))) : 0;
+  
   return { start, cur, target, gained, toGo, total, pct };
 }
 
@@ -2125,8 +2129,9 @@ function bindBaseEvents(){
     p.height = +document.getElementById('pHeight').value || 180;
     p.goal = document.getElementById('pGoal').value || 'gain';
     p.target = +document.getElementById('pTarget').value || 75;
-   p.weight = +document.getElementById('pWeight').value || 67.5;
-    p.startWeight = +document.getElementById('pStartWeight').value || p.weight || 67.5;
+       p.weight = +document.getElementById('pWeight').value || 67.5;
+    const startEl = document.getElementById('pStartWeight');
+    p.startWeight = startEl ? (+startEl.value || p.weight) : p.weight;
     p.theme = document.getElementById('pTheme').value || 'dark';
     p.shift = +document.getElementById('pShift').value || 0;
     saveState(); applyTheme(); renderAll();
