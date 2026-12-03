@@ -1,4 +1,4 @@
-const CACHE = 'mass-builder-v37';
+const CACHE = 'mass-builder-v80';
 const ASSETS = [
   './',
   './index.html',
@@ -21,7 +21,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith("mass-builder-") && k !== CACHE).map(k => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -29,15 +29,16 @@ self.addEventListener('activate', e => {
 
 // Запросы: сначала кеш, потом сеть
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.match(e.request).then(r => {
       if (r) return r;
       return fetch(e.request).then(resp => {
+        if (!resp.ok) return resp;
         const copy = resp.clone();
         caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
         return resp;
-      }).catch(() => caches.match('./index.html'));
+      }).catch(() => e.request.mode === 'navigate' ? caches.match('./index.html') : Response.error());
     })
   );
 });
