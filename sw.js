@@ -1,4 +1,4 @@
-const CACHE = 'mass-builder-v36';
+const CACHE = 'mass-builder-v37';
 const ASSETS = [
   './',
   './index.html',
