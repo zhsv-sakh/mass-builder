@@ -1376,7 +1376,7 @@ function renderProgress(){
     gainBox = document.createElement('div');
     gainBox.id = 'gainBox';
     gainBox.className = 'gainbox';
-    const anchor = document.getElementById('weightBoxDate');
+    const anchor = document.getElementById('chartWeight');
     if(anchor && anchor.parentElement) anchor.parentElement.insertBefore(gainBox, anchor);
   }
   gainBox.innerHTML = `
