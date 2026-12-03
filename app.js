@@ -30,7 +30,7 @@ const WEEKDAYS_SHORT = ['вс','пн','вт','ср','чт','пт','сб'];
 let state = {
   _v: STATE_VERSION,
   meals:{}, extras:{}, water:{}, vitamins:{}, weights:{}, modes:{},
-  profile:{ name:'Виталик', height:180, target:75, weight:67.5, goal:'gain', theme:'dark', shift:0 },
+  profile:{ name:'Виталик', height:180, target:75, weight:67.5, startWeight:67.5, goal:'gain', theme:'dark', shift:0 },
   customFoods:[]
 };
 
@@ -399,7 +399,7 @@ function loadState(){
     if(raw){
       const p = JSON.parse(raw);
       state = Object.assign(state, p);
-      state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,goal:'gain',theme:'dark',shift:0}, p.profile||{});
+      state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,startWeight:67.5,goal:'gain',theme:'dark',shift:0}, p.profile||{});
       state.customFoods = p.customFoods || [];
       state._v = STATE_VERSION;
       const migrated = migrateWater();
@@ -584,6 +584,20 @@ function latestWeight(){
   const keys = Object.keys(S.weights).sort();
   return keys.length ? S.weights[keys[keys.length-1]] : (S.profile.weight || 67.5);
 }
+
+function gainStats(){
+  const S = getActiveState();
+  const p = S.profile || {};
+  const cur = latestWeight();
+  const start = +p.startWeight || cur;
+  const target = +p.target || 0;
+  const gained = Math.round((cur - start) * 10) / 10;
+  const toGo = Math.max(0, Math.round((target - cur) * 10) / 10);
+  const total = target > start ? (target - start) : 0;
+  const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((cur - start) / total * 100))) : 0;
+  return { start, cur, target, gained, toGo, total, pct };
+}
+
 function applyTheme(){ document.documentElement.setAttribute('data-theme', state.profile.theme || 'dark'); }
 function allFoods(){ return BASE_FOODS.concat(state.customFoods); }
 
@@ -1355,7 +1369,26 @@ function renderProgress(){
   const input = document.getElementById('weightInput');
   const btn = document.getElementById('btnSaveWeight');
   const note = document.getElementById('weightNote');
-
+  // === блок прогресса набора ===
+  const gs = gainStats();
+  let gainBox = document.getElementById('gainBox');
+  if(!gainBox){
+    gainBox = document.createElement('div');
+    gainBox.id = 'gainBox';
+    gainBox.className = 'gainbox';
+    const anchor = document.getElementById('weightBoxDate');
+    if(anchor && anchor.parentElement) anchor.parentElement.insertBefore(gainBox, anchor);
+  }
+  gainBox.innerHTML = `
+    <div class="gain-row">
+      <div class="gain-cell"><div class="gv">${gs.gained >= 0 ? '+' : ''}${gs.gained}</div><div class="gl">набрано, кг</div></div>
+      <div class="gain-cell"><div class="gv">${gs.toGo}</div><div class="gl">до цели, кг</div></div>
+      <div class="gain-cell"><div class="gv">${gs.pct}%</div><div class="gl">путь</div></div>
+    </div>
+    <div class="track gain-track"><div class="fill" style="width:${gs.pct}%;background:${barColor(gs.pct)}"></div></div>
+    <div class="gain-sub">старт ${gs.start} кг → сейчас ${gs.cur} кг → цель ${gs.target} кг</div>
+  `;
+   
   const d = parseKey(cur);
   const wd = ['вс','пн','вт','ср','чт','пт','сб'][d.getDay()];
   box.textContent = `${fmtDateShort(cur)} (${wd})`;
@@ -1830,11 +1863,11 @@ function importBackup(file){
       state = Object.assign({
         _v: STATE_VERSION,
         meals:{}, extras:{}, water:{}, vitamins:{}, weights:{}, modes:{},
-        profile:{ name:'Виталик', height:180, target:75, weight:67.5, goal:'gain', theme:'dark', shift:0 },
+        profile:{ name:'Виталик', height:180, target:75, weight:67.5, startWeight:67.5, goal:'gain', theme:'dark', shift:0 },
         customFoods:[]
       }, data.state);
       state._v = STATE_VERSION;
-      state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,goal:'gain',theme:'dark',shift:0}, data.state.profile||{});
+      state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,startWeight:67.5,goal:'gain',theme:'dark',shift:0}, data.state.profile||{});      
       saveStateImmediate();
       applyTheme();
       renderAll();
@@ -1874,7 +1907,7 @@ function autoRestore(){
     if(!ok) return;
     try{ localStorage.setItem(LS_BEFORE_IMPORT, JSON.stringify(state)); }catch(e){}
     state = Object.assign({}, auto.state, {_v: STATE_VERSION});
-    state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,goal:'gain',theme:'dark',shift:0}, auto.state.profile||{});
+   state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,startWeight:67.5,goal:'gain',theme:'dark',shift:0}, auto.state.profile||{});
     saveStateImmediate();
     applyTheme();
     renderAll();
@@ -1918,7 +1951,8 @@ function openMenu(){
     document.getElementById('pHeight').value = p.height;
     document.getElementById('pGoal').value = p.goal || 'gain';
     document.getElementById('pTarget').value = p.target;
-    document.getElementById('pWeight').value = p.weight || 67.5;
+   document.getElementById('pWeight').value = p.weight || 67.5;
+    document.getElementById('pStartWeight').value = p.startWeight || p.weight || 67.5;
     document.getElementById('pTheme').value = p.theme || 'dark';
     document.getElementById('pShift').value = p.shift || 0;
     updateBackupInfo();
@@ -2091,7 +2125,8 @@ function bindBaseEvents(){
     p.height = +document.getElementById('pHeight').value || 180;
     p.goal = document.getElementById('pGoal').value || 'gain';
     p.target = +document.getElementById('pTarget').value || 75;
-    p.weight = +document.getElementById('pWeight').value || 67.5;
+   p.weight = +document.getElementById('pWeight').value || 67.5;
+    p.startWeight = +document.getElementById('pStartWeight').value || p.weight || 67.5;
     p.theme = document.getElementById('pTheme').value || 'dark';
     p.shift = +document.getElementById('pShift').value || 0;
     saveState(); applyTheme(); renderAll();
