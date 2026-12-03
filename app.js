@@ -11,7 +11,7 @@ const LS_LAST_BACKUP = 'massBuilderV6_lastBackup';
 const LS_AUTO = 'massBuilderV6_autobackup';
 const LS_BEFORE_IMPORT = 'massBuilderV6_before_import';
 const ONBOARD_KEY = 'massBuilderV7_onboarded';
-const STATE_VERSION = '7.9';
+const STATE_VERSION = '8.0';
 
 const LS_SYNC = 'massBuilderV6_sync';
 const LS_CLIENTS = 'massBuilderV6_clients';
@@ -520,13 +520,14 @@ function targets(date){
   const S = getActiveState();
   const goal = S.profile.goal || 'gain';
   const g = GOALS[goal] || GOALS.gain;
+  if(goal === "gain") return nutritionTargets(S);
   const mode = getMode(date || currentKey());
   const train = mode==='train';
   return {
     k: train?g.kTrain:g.kRest,
     p: train?g.pTrain:g.pRest,
     f: train?g.fTrain:g.fRest,
-    c: train?g.cTrain:g.cRest,
+    c: Math.max(0, Math.round(((train?g.kTrain:g.kRest)-4*(train?g.pTrain:g.pRest)-9*(train?g.fTrain:g.fRest))/4)),
     w: g.w
   };
 }
@@ -603,7 +604,7 @@ function gainStats(){
 }
 
 function applyTheme(){ document.documentElement.setAttribute('data-theme', state.profile.theme || 'dark'); }
-function allFoods(){ return BASE_FOODS.concat(state.customFoods); }
+function allFoods(){ return BASE_FOODS.concat(state.customFoods||[]).filter(f=>!foodInvalid(f)); }
 
 /* ============================================================
    DAY STRIP
@@ -687,9 +688,9 @@ function renderBars(){
   document.getElementById('bars').innerHTML = bars.map(b=>{
     const p = pct(b.v,b.max);
     const cls = b.v === 0 ? 'fill zero' : 'fill';
-    const style = b.v === 0 ? '' : `width:${p}%;background:${barColor(p)}`;
+    const style = b.v === 0 ? '' : `width:${p}%;background:${b.v>b.max*1.1?"var(--warn)":barColor(p)}`;
     return `<div class="bar">
-      <div class="barhead"><b>${b.n}</b><span>${fmt(b.v)} / ${b.max} ${b.u} · ${p}%</span></div>
+      <div class="barhead"><b>${b.n}</b><span>${fmt(b.v)} / ${b.max} ${b.u} · ${Math.round(b.v/b.max*100)}%</span></div>
       <div class="track"><div class="${cls}" style="${style}"></div></div>
     </div>`;
   }).join('');
@@ -711,7 +712,7 @@ function renderTotals(){
     return `<div class="cell"><div class="v" style="color:${col}">${c.v}</div><div class="l">${c.l}</div></div>`;
   }).join('');
 }
-function renderBarsAndTotals(){ renderBars(); renderTotals(); }
+function renderBarsAndTotals(){ invalidateComplete(); renderBars(); renderTotals(); renderNutrition(); }
 
 function updateMealKcal(mealId){
   const meal = MEALS.find(m=>m.id===mealId);
@@ -782,7 +783,7 @@ function renderMeals(){
       </div>
       ${extras.length? `<div class="extras">
         ${extras.map((e,i)=>`<div class="extra">
-          <div class="nm" data-edit-meal="${meal.id}" data-edit-idx="${i}">${e.name}${e.portion ? ' · '+e.portion+' г' : ''}</div>
+          <div class="nm" data-edit-meal="${meal.id}" data-edit-idx="${i}">${safeText(e.name)}${e.portion ? ' · '+e.portion+' г' : ''}</div>
           <div class="kbju">${fmt(e.kcal)} ккал · Б${fmt(e.protein)} Ж${fmt(e.fat)} У${fmt(e.carbs)}</div>
           <button class="del" data-meal="${meal.id}" data-idx="${i}">✕</button>
         </div>`).join('')}
@@ -883,7 +884,7 @@ function renderFoodList(q){
   if(!arr.length){ list.innerHTML='<div class="empty">Ничего не найдено</div>'; return; }
   list.innerHTML = arr.map((f,i)=>`
     <div class="foodrow" data-idx="${i}">
-      <div class="nm">${f.name}</div>
+      <div class="nm">${safeText(f.name)}</div>
       <div class="kbju">${f.kcal} ккал / 100 г<br>порция ≈ ${f.defaultPortion||100} г</div>
     </div>`).join('');
   list.querySelectorAll('.foodrow').forEach(el=>{
@@ -930,7 +931,7 @@ function addExtra(mealId, name, kcal, protein, fat, carbs, portion){
     carbs: Math.round(carbs * 10) / 10,
     portion: portion ? Math.round(portion) : null
   });
-  saveState(); renderAll();
+  invalidateComplete(); saveState(); renderAll();
 }
 
 /* ============================================================
@@ -1521,7 +1522,7 @@ function renderProgress(){
 
   document.getElementById('proteinHint').textContent = chartScale + ' дней';
 
-  const proteinsColors = proteins.map(v => goalColor(v, g.pTrain));
+  const proteinsColors = proteins.map((v,i) => goalColor(v, targets(days[i]).p));
 
   drawLine(
     document.getElementById('chartProtein'),
@@ -1530,13 +1531,13 @@ function renderProgress(){
     labels,
     selIdx,
     null,
-    { value: g.pTrain, color: '#35c759', label: 'норма ' + g.pTrain + ' г' },
+    { value: targets(cur).p, color: '#35c759', label: 'норма выбранного дня ' + targets(cur).p + ' г' },
     proteinsColors
   );
 
   document.getElementById('carbsHint').textContent = chartScale + ' дней';
 
-  const carbsColors = carbs.map(v => goalColor(v, g.cTrain));
+  const carbsColors = carbs.map((v,i) => goalColor(v, targets(days[i]).c));
 
   drawLine(
     document.getElementById('chartCarbs'),
@@ -1545,11 +1546,11 @@ function renderProgress(){
     labels,
     selIdx,
     null,
-    { value: g.cTrain, color: '#35c759', label: 'норма ' + g.cTrain + ' г' },
+    { value: targets(cur).c, color: '#35c759', label: 'норма выбранного дня ' + targets(cur).c + ' г' },
     carbsColors
   );
 
-  const kcalsColors = kcals.map(v => goalColor(v, g.kTrain));
+  const kcalsColors = kcals.map((v,i) => goalColor(v, targets(days[i]).k));
 
   drawLine(
     document.getElementById('chartKcal'),
@@ -1558,11 +1559,12 @@ function renderProgress(){
     labels,
     selIdx,
     null,
-    { value: g.kTrain, color: '#35c759', label: 'норма ' + g.kTrain + ' ккал' },
+    { value: targets(cur).k, color: '#35c759', label: 'норма выбранного дня ' + targets(cur).k + ' ккал' },
     kcalsColors
   );
 
   renderTrainings();
+  renderBodyProgress();
 }
 
 /* ============================================================
@@ -1698,6 +1700,7 @@ function renderAll(){
   renderMeals();
   renderVitamins();
   renderTotals();
+  renderNutrition();
   renderHeader();
   renderTodayBtn();
   if(document.getElementById('tabProgress').classList.contains('on')){
@@ -1851,6 +1854,7 @@ function importBackup(file){
   reader.onload = (ev)=>{
     try{
       const data = JSON.parse(ev.target.result);
+      if(data && data.profile && data.meals && !data.state){ Object.assign(data,{_app:"massBuilder",state:JSON.parse(JSON.stringify(data))}); }
       if(!data || data._app !== 'massBuilder' || !data.state){
         toast('Это не бэкап massBuilder');
         return;
@@ -2063,8 +2067,10 @@ function bindBaseEvents(){
     const carbs = +document.getElementById('cfCarbs').value||0;
     const portion = +document.getElementById('cfPortion').value||100;
     if(!name){ toast('Введи название'); return; }
+    if(portion<1||portion>5000){toast("Проверь порцию");return;}
+    if(isReadOnly() || !validateFood({kcal,protein,fat,carbs},100)) return;
     const save = document.getElementById('cfSave').checked;
-    if(save){ state.customFoods.push({name,kcal,protein,fat,carbs,defaultPortion:portion}); }
+    if(save){ state.customFoods.push({name,kcal,protein,fat,carbs,defaultPortion:portion}); saveState(); }
     closeFoodModal();
     openPortion({name,kcal,protein,fat,carbs,defaultPortion:portion});
     portionMealId = currentMealId;
@@ -2093,12 +2099,13 @@ function bindBaseEvents(){
     let p = Math.max(1, +document.getElementById('portionInput').value || 100);
     if(p > 5000) p = 5000;
     const coef = p/100;
+    const addedName = portionFood.name;
     addExtra(portionMealId, portionFood.name,
       portionFood.kcal * coef, portionFood.protein * coef,
       portionFood.fat * coef, portionFood.carbs * coef, p);
     closePortion();
     closeFoodModal();
-    toast('Добавлено: '+portionFood.name+' · '+p+' г');
+    toast('Добавлено: '+addedName+' · '+p+' г');
   };
 
   document.getElementById('editClose').onclick = closeEditExtra;
@@ -2111,6 +2118,8 @@ function bindBaseEvents(){
     const day = S.extras[date];
     const arr = day && day[mealId];
     if(!arr || !arr[idx]) return;
+    if(isReadOnly() || !validateFood({kcal:+document.getElementById('edKcal').value,protein:+document.getElementById('edProtein').value,fat:+document.getElementById('edFat').value,carbs:+document.getElementById('edCarbs').value},arr[idx].portion||null)) return;
+    invalidateComplete();
     arr[idx] = {
       name: document.getElementById('edName').value.trim() || arr[idx].name,
       kcal: Math.round(+document.getElementById('edKcal').value || 0),
@@ -2429,6 +2438,19 @@ function bindMealEvents(){
 /* ============================================================
    INIT
    ============================================================ */
+function foodInvalid(f){return [f.kcal,f.protein,f.fat,f.carbs].some(x=>!Number.isFinite(+x)||+x<0)||(+f.protein + +f.fat + +f.carbs)>100.1;}
+function safeText(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function nutritionTargets(S){const n=S.profile.nutrition||{};const k=+n.k||3000,p=+n.p||150,f=+n.f||90;return {k,p,f,c:Math.max(0,Math.round((k-4*p-9*f)/4)),w:+n.w||2500};}
+function validateFood(f,portion){const a=[f.kcal,f.protein,f.fat,f.carbs];if(a.some(x=>!Number.isFinite(x)||x<0)||(portion&&f.protein+f.fat+f.carbs>portion+0.1)){toast('Проверь БЖУ: масса компонентов превышает порцию или число неверно');return false;}const calc=4*f.protein+9*f.fat+4*f.carbs;return Math.abs(calc-f.kcal)<=Math.max(35*(portion||100)/100,f.kcal*.25)||confirm('Калорийность заметно отличается от БЖУ. Сверь этикетку. Сохранить?');}
+function invalidateComplete(){if(!isReadOnly()&&state.completeDays) delete state.completeDays[currentKey()];}
+function completeSignature(d){const t=sumDay(d);return [t.k,t.p,t.f,t.c].join('|');}
+function isComplete(d){return getActiveState().completeDays?.[d]===completeSignature(d);}
+function foodSuggestions(t,goal){let dk=goal.k-t.k,dp=goal.p-t.p,df=goal.f-t.f,dc=goal.c-t.c;if(dk<100)return [];const pool=BASE_FOODS.filter(f=>/Рис \(варёный\)|Овсянка \(сухая\)|Творог 5%|Банан|Гречка \(варёная\)|Куриная грудка|Хлеб ржаной|Молоко/.test(f.name));return pool.map(f=>{let grams=Math.min(f.defaultPortion||100,Math.floor(dk/f.kcal*100/10)*10);let q=grams/100;return {f,grams,k:f.kcal*q,p:f.protein*q,fat:f.fat*q,c:f.carbs*q,score:Math.min(Math.max(dp,0),f.protein*q)*2+Math.min(Math.max(dc,0),f.carbs*q)-Math.max(0,f.fat*q-Math.max(df,0))*3};}).filter(x=>x.grams>=20&&x.k>=50).sort((a,b)=>b.score-a.score).slice(0,3);}
+function renderNutrition(){const el=document.getElementById('nutritionAdvice');if(!el)return;const d=currentKey(),t=sumDay(d),g=targets(d),done=isComplete(d),ro=isReadOnly();const suggestions=d===todayKey()&&!done?foodSuggestions(t,g):[];el.innerHTML=`<h3>🍽️ Помощник питания</h3><div class="mb-muted">${done?'Рацион отмечен полным':'Данные предварительные: учитывается только записанная еда'}</div><label class="mb-check"><input type="checkbox" id="mbComplete" ${done?'checked':''} ${ro||d>todayKey()?'disabled':''}> Вся еда за день внесена</label><div class="mb-summary">${t.k>g.k?`Записано на ${fmt(t.k-g.k)} ккал выше ориентира. Не компенсируй пропуском еды.`:`До ориентира: ${fmt(g.k-t.k)} ккал`} · Б ${fmt(Math.max(0,g.p-t.p))} г · У ${fmt(Math.max(0,g.c-t.c))} г</div>${t.f>g.f?' <p class="mb-muted">Жиры выше ориентира. Для следующего приёма можно выбрать менее жирное блюдо.</p>':''}${suggestions.length?'<div class="mb-muted">Варианты на выбор (не все сразу). Если уже ел — сначала внеси запись.</div>'+suggestions.map(x=>`<div class="mb-line"><span>${safeText(x.f.name)} · ${x.grams} г<small>Б ${fmt(x.p)} · Ж ${fmt(x.fat)} · У ${fmt(x.c)}</small></span><b>${fmt(x.k)} ккал</b></div>`).join(''):''}`;el.querySelector('#mbComplete').onchange=e=>{if(ro)return;state.completeDays??={};if(e.target.checked&&t.k>0)state.completeDays[d]=completeSignature(d);else delete state.completeDays[d];saveState();renderNutrition();};}
+const BODY_FIELDS=[['shoulder','Плечевой обхват'],['chest','Грудь'],['waist','Талия'],['hips','Ягодицы'],['armL','Бицепс левый'],['armR','Бицепс правый'],['foreL','Предплечье левое'],['foreR','Предплечье правое'],['thighL','Бедро левое'],['thighR','Бедро правое'],['calfL','Голень левая'],['calfR','Голень правая']];
+function trendAdvice(S,end){const keys=Object.keys(S.weights||{}).filter(d=>d<=end&&d>=addDays(end,-35)&&Number.isFinite(+S.weights[d])).sort();if(keys.length<4)return {msg:'Нужно минимум четыре еженедельных взвешивания.',delta:0};const span=(parseKey(keys.at(-1))-parseKey(keys[0]))/86400000;if(span<21||keys.at(-1)<addDays(end,-10))return {msg:'Нужны свежие записи за 3–5 недель.',delta:0};const rate=(S.weights[keys.at(-1)]-S.weights[keys[0]])*28/span;const days=Array.from({length:28},(_,i)=>addDays(end,-i)).filter(isComplete);let msg=`Темп за 4 недели (оценка): ${rate.toFixed(2)} кг. Полных дней питания: ${days.length}/28.`;if(days.length){const avg=days.reduce((a,d)=>a+sumDay(d).k,0)/days.length;msg+=` Среднее по полным дням: ${Math.round(avg)} ккал.`;}if(rate<.5&&days.length>=14&&S.profile.goal==='gain')return {msg:msg+' При подтверждённом застое можно добавить 150 ккал.',delta:150};return {msg:msg+(rate>1.6?' Проверь талию и динамику веса; не увеличивай норму автоматически.':days.length<14?' Недостаточно полных записей для изменения нормы.':' Пока сохрани норму.'),delta:0};}
+function renderBodyProgress(){const el=document.getElementById('bodyProgress');if(!el)return;const S=getActiveState(),d=currentKey(),ro=isReadOnly(),records=S.bodyMeasures||{},keys=Object.keys(records).filter(k=>k<=d).sort(),g=nutritionTargets(S),ad=trendAdvice(S,d>todayKey()?todayKey():d);el.innerHTML=`<div class="chartcard"><h3>📏 Замеры тела <span class="scalehint">раз в месяц</span></h3><p class="mb-muted">${fmtDateRu(d)} · утром, без тренировки. Руки измеряй в одинаковом положении.</p><details ${keys.length?'':'open'}><summary>Внести замеры, см</summary><div class="mb-fields">${BODY_FIELDS.map(([k,n])=>`<label>${n}<input data-body="${k}" type="number" min="10" max="250" step="0.1" inputmode="decimal" value="${Number(records[d]?.[k])||''}" ${ro?'disabled':''}></label>`).join('')}</div><button class="mb-btn" id="mbSaveBody" ${ro||d>todayKey()?'disabled':''}>Сохранить замеры</button></details><div class="mb-line mb-muted"><span>Показатель</span><span>Первый → последний · Δ</span></div>${BODY_FIELDS.map(([k,n])=>{let vals=keys.filter(x=>records[x][k]>0).map(x=>records[x][k]);let a=vals[0],b=vals.at(-1);return `<div class="mb-line"><span>${n}</span><b>${vals.length?`${a} → ${b} · ${b-a>=0?'+':''}${(b-a).toFixed(1)}`:'—'}</b></div>`;}).join('')}<label class="mb-muted">График замеров <select id="mbMetric">${BODY_FIELDS.map(([k,n])=>`<option value="${k}">${n}</option>`).join('')}</select></label><canvas id="mbBodyChart"></canvas></div><div class="chartcard"><h3>🎯 Нормы и анализ питания</h3><p class="mb-muted">${safeText(ad.msg)}</p>${S.profile.goal==='gain'?`<div class="mb-fields">${[['k','Калории',g.k],['p','Белок, г',g.p],['f','Жиры, г',g.f],['w','Вода, мл (ориентир)',g.w]].map(([k,n,v])=>`<label>${n}<input id="mb-${k}" type="number" value="${v}" ${ro?'disabled':''}></label>`).join('')}</div><p>Углеводы: ${g.c} г (расчёт из калорий)</p><button class="mb-btn" id="mbSaveNorm" ${ro?'disabled':''}>Сохранить нормы</button>${ad.delta&&!ro?'<button class="mb-btn" id="mbIncrease">Предложение: +150 ккал</button>':''}`:'<p>Индивидуальные нормы доступны в режиме набора массы.</p>'}</div>`;const save=el.querySelector('#mbSaveBody');save.onclick=()=>{if(ro)return;const obj={};for(const i of el.querySelectorAll('[data-body]')){if(i.value==='')continue;const v=+i.value;if(!Number.isFinite(v)||v<10||v>250){toast('Проверь замеры');return;}obj[i.dataset.body]=v;}state.bodyMeasures??={};if(Object.keys(obj).length)state.bodyMeasures[d]=obj;else delete state.bodyMeasures[d];saveStateImmediate();renderBodyProgress();toast('Замеры сохранены');};const select=el.querySelector('#mbMetric');const chart=()=>{const k=select.value,ds=keys.filter(x=>records[x][k]>0);drawLine(el.querySelector('#mbBodyChart'),ds.map((x,i)=>({x:i,y:records[x][k]})),'#4f8cff',ds.map(fmtDateShort),-1,null,null);};select.onchange=chart;if(keys.length)chart();const norm=el.querySelector('#mbSaveNorm');if(norm)norm.onclick=()=>{if(ro)return;const n=Object.fromEntries(['k','p','f','w'].map(k=>[k,+el.querySelector('#mb-'+k).value]));if(n.k<1800||n.k>4500||n.p<80||n.p>220||n.f<45||n.f>160||n.w<500||n.w>5000||n.k-4*n.p-9*n.f<400){toast('Проверь значения норм');return;}state.profile.nutrition=n;saveStateImmediate();renderAll();toast('Нормы сохранены');};const invalid=(S.customFoods||[]).filter(foodInvalid);if(invalid.length){const box=document.createElement('div');box.className='chartcard';box.innerHTML='<h3>⚠️ Проверка продуктов</h3><p class="mb-muted">Ошибочные продукты исключены из выбора. История не изменена. Введи данные с этикетки на 100 г.</p>'+invalid.map((f,i)=>`<details><summary>${safeText(f.name)}</summary><div class="mb-fields">${[['kcal','Ккал'],['protein','Белки'],['fat','Жиры'],['carbs','Углеводы']].map(([k,n])=>`<label>${n}<input type="number" step="0.1" data-fix="${i}-${k}" value="${Number(f[k])||0}" ${ro?'disabled':''}></label>`).join('')}</div><button class="mb-btn" data-fixsave="${i}" ${ro?'disabled':''}>Исправить продукт</button></details>`).join('');el.append(box);box.querySelectorAll('[data-fixsave]').forEach(b=>b.onclick=()=>{if(ro)return;const i=+b.dataset.fixsave,f=invalid[i],n=Object.fromEntries(['kcal','protein','fat','carbs'].map(k=>[k,+box.querySelector(`[data-fix="${i}-${k}"]`).value]));if(!validateFood(n,100))return;Object.assign(f,n);saveStateImmediate();renderAll();});}const inc=el.querySelector('#mbIncrease');if(inc)inc.onclick=()=>{if(ro||!confirm('Увеличить дневной ориентир на 150 ккал?'))return;state.profile.nutrition={...g,k:g.k+150};saveStateImmediate();renderAll();};}
+
 loadState();
 loadTrainerSettings();
 applyTheme();
