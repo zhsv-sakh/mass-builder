@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f1115">
 <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png">
+<link rel="manifest" href="./manifest.json">
 <title>Набор массы · Виталик</title>
 <style>
   :root{
@@ -421,6 +422,8 @@
 .gain-track{height:8px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:8px}
 .gain-track .fill{height:100%;border-radius:4px;transition:width .3s}
 .gain-sub{font-size:11px;color:var(--muted,#8e8e93);text-align:center}
+
+.mb-muted{color:var(--muted);font-size:13px;line-height:1.45}.mb-check{display:flex;align-items:center;gap:8px;margin:12px 0}.mb-check input{accent-color:var(--accent);width:19px;height:19px}.mb-summary{background:var(--card2);border-radius:10px;padding:12px;margin:8px 0;font-weight:600}.mb-line{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}.mb-line b{white-space:nowrap}.mb-line small{display:block;color:var(--muted);margin-top:3px}.mb-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}.mb-fields label{font-size:12px;color:var(--muted)}.mb-fields input,.mb-muted select{display:block;width:100%;min-width:0;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:10px;font-size:16px;margin-top:5px}.mb-btn{width:100%;background:var(--accent);color:white;border:0;border-radius:10px;padding:12px;margin:7px 0;font-weight:700;font-size:14px}.mb-btn:disabled{opacity:.5}#bodyProgress summary{cursor:pointer;padding:10px 0;color:var(--accent)}#mbBodyChart{width:100%;height:160px}#nutritionAdvice h3{margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -470,16 +473,18 @@
       </div>
     </div>
     <div class="bars" id="bars"></div>
+<div class="card" id="nutritionAdvice"></div>
     <div id="mealsWrap"></div>
     <div class="card">
       <h3>💊 Витамины и добавки</h3>
       <div class="vits" id="vitsWrap"></div>
-      <div class="hint">D3, Омега-3, мульти — утром. Магний и цинк — на ночь. Креатин — только в тренировочные дни.</div>
+      <div class="hint">D3, Омега-3, мульти — утром. Магний и цинк — на ночь. Добавки — по индивидуальной необходимости.</div>
     </div>
        <div class="totals"><div class="grid" id="totalsGrid"></div></div>
   </div>
 
   <div class="tabpage" id="tabProgress">
+<div id="bodyProgress"></div>
     <div class="chartcard">
            <h3>⚖️ Вес, кг<span class="scalehint"><span style="color:#35c759">— —</span> цель <span id="weightTargetLabel">75</span> кг</span></h3>
       <canvas id="chartWeight"></canvas>
@@ -734,5 +739,6 @@
 
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script>if("serviceWorker" in navigator && location.protocol!=="file:") navigator.serviceWorker.register("./sw.js").catch(console.warn);</script>
 </body>
 </html>
