@@ -11,7 +11,7 @@ const LS_LAST_BACKUP = 'massBuilderV6_lastBackup';
 const LS_AUTO = 'massBuilderV6_autobackup';
 const LS_BEFORE_IMPORT = 'massBuilderV6_before_import';
 const ONBOARD_KEY = 'massBuilderV7_onboarded';
-const STATE_VERSION = '8.2';
+const STATE_VERSION = '8.3';
 
 const LS_SYNC = 'massBuilderV6_sync';
 const LS_CLIENTS = 'massBuilderV6_clients';
@@ -2049,6 +2049,7 @@ function bindBaseEvents(){
       document.querySelectorAll('.tabpage').forEach(x=>x.classList.remove('on'));
       b.classList.add('on');
       document.getElementById({today:'tabToday',progress:'tabProgress',body:'tabBody'}[tab]).classList.add('on');
+      window.scrollTo(0, 0);
       if(tab==='progress') renderProgress();
       if(tab==='body') renderBodyProgress();
     };
