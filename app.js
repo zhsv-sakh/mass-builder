@@ -11,7 +11,7 @@ const LS_LAST_BACKUP = 'massBuilderV6_lastBackup';
 const LS_AUTO = 'massBuilderV6_autobackup';
 const LS_BEFORE_IMPORT = 'massBuilderV6_before_import';
 const ONBOARD_KEY = 'massBuilderV7_onboarded';
-const STATE_VERSION = '8.3';
+const STATE_VERSION = '8.4';
 
 const LS_SYNC = 'massBuilderV6_sync';
 const LS_CLIENTS = 'massBuilderV6_clients';
@@ -37,7 +37,7 @@ let state = {
 let activeDate = null;
 let stripAnchor = null;
 let calYear, calMonth;
-let chartScale = (()=>{ try{ return +(localStorage.getItem('massBuilderV6_chartScale')) || 7; }catch(e){ return 7; } })();
+let chartScale = (()=>{ try{ return Number(localStorage.getItem('massBuilderV6_chartScale') ?? 28); }catch(e){ return 28; } })();
 let editingExtra = null;
 let portionFood = null;
 let portionMealId = null;
@@ -880,13 +880,14 @@ function closeFoodModal(){ document.getElementById('foodOverlay').classList.remo
 function renderFoodList(q){
   const list = document.getElementById('foodList');
   const query = (q||'').toLowerCase().trim();
-  const arr = allFoods().filter(f=> !query || f.name.toLowerCase().includes(query));
+  const arr = allFoods().filter(f=> !query || f.name.toLowerCase().includes(query)).sort((a,b)=>foodRank(b.name)-foodRank(a.name));
   if(!arr.length){ list.innerHTML='<div class="empty">Ничего не найдено</div>'; return; }
   list.innerHTML = arr.map((f,i)=>`
     <div class="foodrow" data-idx="${i}">
-      <div class="nm">${safeText(f.name)}</div>
+      <div class="nm">${safeText(f.name)}</div><button data-star="${i}" class="food-star" aria-label="Избранное">${(state.favoriteFoods||[]).includes(f.name)?'★':'☆'}</button>
       <div class="kbju">${f.kcal} ккал / 100 г<br>порция ≈ ${f.defaultPortion||100} г</div>
     </div>`).join('');
+  list.querySelectorAll('[data-star]').forEach(b=>b.onclick=e=>{e.stopPropagation();const n=arr[+b.dataset.star].name;state.favoriteFoods??=[];state.favoriteFoods=state.favoriteFoods.includes(n)?state.favoriteFoods.filter(x=>x!==n):[...state.favoriteFoods,n];saveStateImmediate();renderFoodList(q);});
   list.querySelectorAll('.foodrow').forEach(el=>{
     el.onclick = ()=>{
       const f = arr[+el.dataset.idx];
@@ -898,7 +899,7 @@ function openPortion(food){
   portionFood = food;
   portionMealId = currentMealId;
   document.getElementById('portionName').textContent = food.name;
-  document.getElementById('portionInput').value = food.defaultPortion || 100;
+  document.getElementById('portionInput').value = state.recentFoods?.find(x=>x.name===food.name)?.portion || food.defaultPortion || 100;
   updatePortionPreview();
   document.getElementById('portionOverlay').classList.add('on');
 }
@@ -931,7 +932,7 @@ function addExtra(mealId, name, kcal, protein, fat, carbs, portion){
     carbs: Math.round(carbs * 10) / 10,
     portion: portion ? Math.round(portion) : null
   });
-  invalidateComplete(); saveState(); renderAll();
+  rememberFood(name,portion); invalidateComplete(); saveState(); renderAll();
 }
 
 /* ============================================================
@@ -1430,7 +1431,7 @@ function renderProgress(){
 
   let end = cur > todayKey() ? todayKey() : cur;
   const days = [];
-  for(let i=chartScale-1;i>=0;i--) days.push(addDays(end, -i));
+  for(let i=progressLength(end)-1;i>=0;i--) days.push(addDays(end, -i));
 
   const labels = days.map(k=>{
     const d = parseKey(k);
@@ -1452,7 +1453,7 @@ function renderProgress(){
   // 2) Если такое есть — ставим его на x=0 (как «призрак», без подписи и точки).
   // 3) Если взвешиваний до начала нет — тянем первую точку периода ровно до x=0.
   const firstX = wPoints.length ? wPoints[0].x : -1;
-  if(firstX > 0){
+  if(false && firstX > 0){
     // ищем самое позднее взвешивание строго раньше начала периода
     const periodStartKey = days[0];
     const olderKeys = Object.keys(S.weights)
@@ -1475,12 +1476,13 @@ function renderProgress(){
     { value: S.profile.target || 75, color: '#35c759', label: 'цель ' + (S.profile.target || 75) + ' кг' }
   );
 
+  drawWeightTrend(wPoints,labels);
   const wtLabel = document.getElementById('weightTargetLabel');
   if(wtLabel) wtLabel.textContent = S.profile.target || 75;
 
   const hist = document.getElementById('weightHist');
   const allKeys = Object.keys(S.weights).sort();        // старые → новые
-  const entries = allKeys.slice().reverse().slice(0, 20); // свежие сверху, лимит 20
+  const entries = allKeys.filter(k=>k>=days[0]&&k<=end).reverse(); // свежие сверху, лимит 20
 
   hist.innerHTML = entries.length
     ? entries.map((k, i)=>{
@@ -1520,7 +1522,7 @@ function renderProgress(){
     };
   });
 
-  document.getElementById('proteinHint').textContent = chartScale + ' дней';
+  document.getElementById('proteinHint').textContent = days.length + ' дней';
 
   const proteinsColors = proteins.map((v,i) => goalColor(v, targets(days[i]).p));
 
@@ -1535,7 +1537,7 @@ function renderProgress(){
     proteinsColors
   );
 
-  document.getElementById('carbsHint').textContent = chartScale + ' дней';
+  document.getElementById('carbsHint').textContent = days.length + ' дней';
 
   const carbsColors = carbs.map((v,i) => goalColor(v, targets(days[i]).c));
 
@@ -1564,7 +1566,7 @@ function renderProgress(){
   );
 
   renderTrainings();
-  renderNutritionProgress();
+  renderNutritionProgress();renderProgressSummary(days);renderMonthly();
 }
 
 /* ============================================================
@@ -1578,7 +1580,7 @@ function renderTrainings(){
   // формируем массив дней: последние chartScale дней, заканчивая выбранной датой
   const end = cur > today ? today : cur;
   const days = [];
-  for(let i=chartScale-1;i>=0;i--) days.push(addDays(end, -i));
+  for(let i=progressLength(end)-1;i>=0;i--) days.push(addDays(end, -i));
 
   // заголовок периода
   const first = parseKey(days[0]);
@@ -1701,6 +1703,8 @@ function renderAll(){
   renderVitamins();
   renderTotals();
   renderNutrition();
+  renderQuick();
+  renderReminder();
   renderHeader();
   renderTodayBtn();
   if(document.getElementById('tabProgress').classList.contains('on')){
@@ -2012,14 +2016,7 @@ function bindBaseEvents(){
     toast('Сегодня');
   };
 
-  document.getElementById('scaleSeg').addEventListener('click', (e)=>{
-    const b = e.target.closest('button');
-    if(!b) return;
-    chartScale = +b.dataset.scale;
-    try{ localStorage.setItem('massBuilderV6_chartScale', chartScale); }catch(_){}
-    document.querySelectorAll('#scaleSeg button').forEach(x=>x.classList.toggle('on', x===b));
-    renderProgress();
-  });
+  document.getElementById('scaleSeg').onchange = e=>{chartScale=+e.target.value; prefSet('massBuilderV6_chartScale',chartScale); renderProgress();};
 
   document.getElementById('btnCalendar').onclick = openCalendar;
   document.getElementById('calClose').onclick = closeCalendar;
@@ -2081,7 +2078,7 @@ function bindBaseEvents(){
 
   document.getElementById('portionClose').onclick = closePortion;
   document.getElementById('portionOverlay').onclick = (e)=>{ if(e.target.id==='portionOverlay') closePortion(); };
-  document.getElementById('portionInput').oninput = updatePortionPreview;
+  document.getElementById('portionInput').oninput = updatePortionPreview; document.querySelectorAll('[data-factor]').forEach(b=>b.onclick=()=>{if(!portionFood)return;document.getElementById('portionInput').value=Math.round((portionFood.defaultPortion||100)*+b.dataset.factor);updatePortionPreview();});
   document.getElementById('portionInput').addEventListener('keydown', (e)=>{
     if(e.key === 'Enter'){ e.preventDefault(); document.getElementById('portionAdd').click(); }
   });
@@ -2448,15 +2445,15 @@ function validateFood(f,portion){const a=[f.kcal,f.protein,f.fat,f.carbs];if(a.s
 function invalidateComplete(){if(!isReadOnly()&&state.completeDays) delete state.completeDays[currentKey()];}
 function completeSignature(d){const t=sumDay(d);return [t.k,t.p,t.f,t.c].join('|');}
 function isComplete(d){return getActiveState().completeDays?.[d]===completeSignature(d);}
-function foodSuggestions(t,goal){let dk=goal.k-t.k,dp=goal.p-t.p,df=goal.f-t.f,dc=goal.c-t.c;if(dk<100)return [];const pool=BASE_FOODS.filter(f=>/Рис \(варёный\)|Овсянка \(сухая\)|Творог 5%|Банан|Гречка \(варёная\)|Куриная грудка|Хлеб ржаной|Молоко/.test(f.name));return pool.map(f=>{let grams=Math.min(f.defaultPortion||100,Math.floor(dk/f.kcal*100/10)*10);let q=grams/100;return {f,grams,k:f.kcal*q,p:f.protein*q,fat:f.fat*q,c:f.carbs*q,score:Math.min(Math.max(dp,0),f.protein*q)*2+Math.min(Math.max(dc,0),f.carbs*q)-Math.max(0,f.fat*q-Math.max(df,0))*3};}).filter(x=>x.grams>=20&&x.k>=50).sort((a,b)=>b.score-a.score).slice(0,3);}
+function foodSuggestions(t,goal){let dk=goal.k-t.k,dp=goal.p-t.p,df=goal.f-t.f,dc=goal.c-t.c;if(dk<100)return [];const pool=allFoods().filter(f=>/Рис \(варёный\)|Овсянка \(сухая\)|Творог 5%|Банан|Гречка \(варёная\)|Куриная грудка|Хлеб ржаной|Молоко/.test(f.name));return pool.map(f=>{let grams=Math.min(f.defaultPortion||100,Math.floor(dk/f.kcal*100/10)*10);let q=grams/100;return {f,grams,k:f.kcal*q,p:f.protein*q,fat:f.fat*q,c:f.carbs*q,score:Math.min(Math.max(dp,0),f.protein*q)*2+Math.min(Math.max(dc,0),f.carbs*q)-Math.max(0,f.fat*q-Math.max(df,0))*3};}).filter(x=>x.grams>=20&&x.k>=50).sort((a,b)=>b.score-a.score).slice(0,3);}
 function renderNutrition(){const el=document.getElementById('nutritionAdvice');if(!el)return;const d=currentKey(),t=sumDay(d),g=targets(d),done=isComplete(d),ro=isReadOnly();const suggestions=d===todayKey()&&!done?foodSuggestions(t,g):[];el.innerHTML=`<h3>🍽️ Помощник питания</h3><div class="mb-muted">${done?'Рацион отмечен полным':'Данные предварительные: учитывается только записанная еда'}</div><label class="mb-check"><input type="checkbox" id="mbComplete" ${done?'checked':''} ${ro||d>todayKey()?'disabled':''}> Вся еда за день внесена</label><div class="mb-summary">${t.k>g.k?`Записано на ${fmt(t.k-g.k)} ккал выше ориентира. Не компенсируй пропуском еды.`:`До ориентира: ${fmt(g.k-t.k)} ккал`} · Б ${fmt(Math.max(0,g.p-t.p))} г · У ${fmt(Math.max(0,g.c-t.c))} г</div>${t.f>g.f?' <p class="mb-muted">Жиры выше ориентира. Для следующего приёма можно выбрать менее жирное блюдо.</p>':''}${suggestions.length?'<div class="mb-muted">Варианты на выбор (не все сразу). Если уже ел — сначала внеси запись.</div>'+suggestions.map(x=>`<div class="mb-line"><span>${safeText(x.f.name)} · ${x.grams} г<small>Б ${fmt(x.p)} · Ж ${fmt(x.fat)} · У ${fmt(x.c)}</small></span><b>${fmt(x.k)} ккал</b></div>`).join(''):''}`;el.querySelector('#mbComplete').onchange=e=>{if(ro)return;state.completeDays??={};if(e.target.checked&&t.k>0)state.completeDays[d]=completeSignature(d);else delete state.completeDays[d];saveState();renderNutrition();};}
 const BODY_FIELDS=[['shoulder','Плечевой обхват'],['chest','Грудь'],['waist','Талия'],['hips','Ягодицы'],['armL','Бицепс левый'],['armR','Бицепс правый'],['foreL','Предплечье левое'],['foreR','Предплечье правое'],['thighL','Бедро левое'],['thighR','Бедро правое'],['calfL','Голень левая'],['calfR','Голень правая']];
-function trendAdvice(S,end){const keys=Object.keys(S.weights||{}).filter(d=>d<=end&&d>=addDays(end,-35)&&Number.isFinite(+S.weights[d])).sort();if(keys.length<4)return {msg:'Нужно минимум четыре еженедельных взвешивания.',delta:0};const span=(parseKey(keys.at(-1))-parseKey(keys[0]))/86400000;if(span<21||keys.at(-1)<addDays(end,-10))return {msg:'Нужны свежие записи за 3–5 недель.',delta:0};const rate=(S.weights[keys.at(-1)]-S.weights[keys[0]])*28/span;const days=Array.from({length:28},(_,i)=>addDays(end,-i)).filter(isComplete);let msg=`Темп за 4 недели (оценка): ${rate.toFixed(2)} кг. Полных дней питания: ${days.length}/28.`;if(days.length){const avg=days.reduce((a,d)=>a+sumDay(d).k,0)/days.length;msg+=` Среднее по полным дням: ${Math.round(avg)} ккал.`;}if(rate<.5&&days.length>=14&&S.profile.goal==='gain')return {msg:msg+' При подтверждённом застое можно добавить 150 ккал.',delta:150};return {msg:msg+(rate>1.6?' Проверь талию и динамику веса; не увеличивай норму автоматически.':days.length<14?' Недостаточно полных записей для изменения нормы.':' Пока сохрани норму.'),delta:0};}
+function trendAdvice(S,end){const keys=Object.keys(S.weights||{}).filter(d=>d<=end&&d>=addDays(end,-35)&&Number.isFinite(+S.weights[d])).sort();if(keys.length<4)return {msg:'Нужно минимум четыре еженедельных взвешивания.',delta:0};const span=(parseKey(keys.at(-1))-parseKey(keys[0]))/86400000;if(span<21||keys.at(-1)<addDays(end,-10))return {msg:'Нужны свежие записи за 3–5 недель.',delta:0};const rate=(S.weights[keys.at(-1)]-S.weights[keys[0]])*28/span;const days=Array.from({length:28},(_,i)=>addDays(end,-i)).filter(isComplete);let msg=`Темп за 4 недели (оценка): ${rate.toFixed(2)} кг. Полных дней питания: ${days.length}/28.`;if(days.length){const avg=days.reduce((a,d)=>a+sumDay(d).k,0)/days.length;msg+=` Среднее по полным дням: ${Math.round(avg)} ккал.`;}if(rate<.5&&days.length>=21&&days.reduce((a,d)=>a+sumDay(d).k,0)/days.length>=nutritionTargets(S).k*.9&&S.profile.goal==='gain')return {msg:msg+' При подтверждённом застое можно добавить 150 ккал.',delta:150};return {msg:msg+(rate>1.6?' Проверь талию и динамику веса; не увеличивай норму автоматически.':days.length<21?' Недостаточно полных записей для изменения нормы.':' Пока сохрани норму.'),delta:0};}
 let bodyMetric='chest';
 function redrawBodyChart(){
  const el=document.getElementById('bodyProgress'), canvas=el.querySelector('#mbBodyChart');
  if(!canvas)return;
- const records=getActiveState().bodyMeasures||{}, keys=Object.keys(records).filter(k=>k<=currentKey()&&Number(records[k]?.[bodyMetric])>0).sort();
+ const records=getActiveState().bodyMeasures||{}, keys=Object.keys(records).filter(k=>k<=currentKey()&&(bodyPeriod==='all'||k>=monthBack(currentKey(),Number(bodyPeriod)))&&Number(records[k]?.[bodyMetric])>0).sort();
  const vals=keys.map(k=>Number(records[k][bodyMetric]));
  el.querySelector('#bodyChartTitle').textContent=BODY_FIELDS.find(([k])=>k===bodyMetric)[1]+' · см';
  el.querySelector('#bodyChartEmpty').hidden=!!keys.length;canvas.style.display=keys.length?'block':'none';
@@ -2464,20 +2461,39 @@ function redrawBodyChart(){
  el.querySelector('#bodyHistory').innerHTML=keys.slice().reverse().map(k=>`<div class="mb-line"><span>${fmtDateRu(k)}</span><b>${Number(records[k][bodyMetric]).toFixed(1)} см</b></div>`).join('');
  el.querySelectorAll('[data-metric]').forEach(b=>b.classList.toggle('on',b.dataset.metric===bodyMetric));
 }
-let bodyPeriod='all';
+let bodyPeriod=prefGet('mb84bodyPeriod','all');
 const bodyGroups=[['Плечи',['shoulder'],'По выступающим точкам плеч, руки опущены.'],['Грудь',['chest'],'Горизонтально, после спокойного выдоха.'],['Бицепс',['armL','armR'],'В широкой части напряжённой согнутой руки.'],['Талия',['waist'],'Между нижним ребром и тазовой костью, после выдоха.'],['Предплечье',['foreL','foreR'],'В широкой части расслабленной руки.'],['Ягодицы',['hips'],'По наиболее выступающим точкам.'],['Бедро',['thighL','thighR'],'Посередине между паховой складкой и надколенником.'],['Голень',['calfL','calfR'],'В самой широкой части икры.']];
-function bodyStats(records,keys,k){const dates=keys.filter(x=>Number(records[x]?.[k])>0),last=dates.at(-1);if(!last)return {value:null,delta:null};const base=bodyPeriod==='all'?dates[0]:dates.filter(x=>x<=addDays(last,-28)).at(-1);return {value:+records[last][k],delta:base&&base!==last?Math.round((records[last][k]-records[base][k])*10)/10:null};}
+function bodyStats(records,keys,k){const dates=keys.filter(x=>Number(records[x]?.[k])>0),last=dates.at(-1);if(!last)return {value:null,delta:null};const base=bodyPeriod==='all'?dates[0]:dates.filter(x=>x<=monthBack(currentKey(),Number(bodyPeriod))).at(-1);if(bodyPeriod!=='all'&&last<monthBack(currentKey(),Number(bodyPeriod)))return {value:+records[last][k],delta:null};return {value:+records[last][k],delta:base&&base!==last?Math.round((records[last][k]-records[base][k])*10)/10:null};}
 function renderBodyProgress(){
  const el=document.getElementById('bodyProgress'), S=getActiveState(),d=currentKey(),ro=isReadOnly(),records=S.bodyMeasures||{},keys=Object.keys(records).filter(k=>k<=d).sort(),disabled=ro||d>todayKey();
- const group=i=>{const [name,fields]=bodyGroups[i];return `<section class="body-group"><button class="body-name" data-tip="${i}">${name} <span>ⓘ</span></button>${fields.map((k,j)=>{const st=bodyStats(records,keys,k),side=fields.length>1?(j?'П':'Л'):'';return `<div class="body-entry"><div class="body-value"><span>${side?side+' · ':''}${st.value===null?'—':st.value+' см'}</span><span class="body-delta ${k!=='waist'&&st.delta>0?'positive':''}" data-delta="${k}">${st.delta===null?'—':(st.delta>0?'+':'')+st.delta.toFixed(1)}</span></div><input aria-label="${BODY_FIELDS.find(x=>x[0]===k)[1]}, см" data-body="${k}" type="text" inputmode="decimal" maxlength="6" placeholder="Новый, см" value="${Number(records[d]?.[k])||''}" ${disabled?'disabled':''}></div>`;}).join('')}</section>`;};
- el.innerHTML=`<div class="chartcard body-card"><h3>Замеры тела <span class="scalehint">раз в месяц</span></h3><div class="body-meta">Последний: ${keys.length?fmtDateRu(keys.at(-1)):'нет замеров'}</div><div class="seg body-period"><button data-period="month" class="${bodyPeriod==='month'?'on':''}">За месяц</button><button data-period="all" class="${bodyPeriod==='all'?'on':''}">За всё время</button></div><div class="body-legend">Текущий обхват · изменение, см</div><div class="body-map"><div class="body-side">${[0,2,4,6].map(group).join('')}</div><div class="body-figure"><svg viewBox="0 0 130 540" role="img" aria-label="Места измерения тела"><g fill="var(--card2)" stroke="var(--muted)" stroke-width="1.5"><ellipse cx="65" cy="43" rx="19" ry="25"/><path d="M54 68 L53 83 Q27 85 19 112 L2 270 Q5 281 15 274 L37 157 L43 211 L37 276 L43 352 L48 493 L62 493 L65 342 L68 493 L82 493 L87 352 L93 276 L87 211 L93 157 L115 274 Q125 281 128 270 L111 112 Q103 85 77 83 L76 68Z"/></g><g fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"><path d="M22 111 Q65 124 108 111 M39 151 Q65 160 91 151 M16 167 Q25 176 34 167 M8 231 Q16 239 22 231 M38 274 Q65 284 92 274 M42 347 Q52 355 63 347 M68 433 Q77 441 85 433"/><path stroke="#e6b353" d="M43 211 Q65 219 87 211"/></g><g stroke="var(--muted)" stroke-dasharray="3 3" opacity=".7"><path d="M0 111H22 M91 151H130 M0 167H16 M87 211H130 M0 231H8 M92 274H130 M0 347H42 M85 433H130"/></g></svg></div><div class="body-side">${[1,3,5,7].map(group).join('')}</div></div><p id="bodyTip" class="body-tip" aria-live="polite">Нажми на название, чтобы узнать, как измерять. Л — левая, П — правая.</p><div class="body-date">Дата записи: <b>${fmtDateRu(d)}</b></div><button class="mb-btn" id="mbSaveBody" ${disabled?'disabled':''}>Сохранить замеры</button><p class="mb-muted">Утром, без тренировки, в одинаковых условиях. Пустые поля не меняют сохранённые значения. Обхват не равен массе мышц.</p></div><div class="chartcard"><h3>Динамика и история</h3><select id="bodyMetricSelect" class="body-select" aria-label="Показатель графика">${BODY_FIELDS.map(([k,n])=>`<option value="${k}" ${k===bodyMetric?'selected':''}>${n}</option>`).join('')}</select><h3 id="bodyChartTitle"></h3><p class="body-empty" id="bodyChartEmpty">Нет замеров для этого показателя</p><canvas id="mbBodyChart"></canvas><div class="body-history" id="bodyHistory"></div><button class="body-delete" id="bodyDelete" ${disabled||!records[d]?'disabled':''}>Удалить замеры выбранной даты</button></div>`;
- el.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{bodyPeriod=b.dataset.period;el.querySelectorAll('[data-period]').forEach(x=>x.classList.toggle('on',x===b));el.querySelectorAll('[data-delta]').forEach(x=>{const k=x.dataset.delta,st=bodyStats(records,keys,k);x.textContent=st.delta===null?'—':(st.delta>0?'+':'')+st.delta.toFixed(1);x.classList.toggle('positive',k!=='waist'&&st.delta>0);});});
+ const group=i=>{const [name,fields]=bodyGroups[i];return `<section class="body-group"><button class="body-name" data-tip="${i}">${name} <span>ⓘ</span></button>${fields.map((k,j)=>{const st=bodyStats(records,keys,k),side=fields.length>1?(j?'П':'Л'):'';return `<div class="body-entry"><div class="body-value"><span>${side?side+' · ':''}${st.value===null?'—':st.value+' см'}</span><span class="body-delta ${k!=='waist'&&st.delta>0?'positive':''}" data-delta="${k}">${st.delta===null?'—':(st.delta>0?'+':'')+st.delta.toFixed(1)}</span></div><input aria-label="${BODY_FIELDS.find(x=>x[0]===k)[1]}, см" data-body="${k}" type="text" inputmode="decimal" maxlength="6" placeholder="—" value="${Number(records[d]?.[k])||''}" ${disabled?'disabled':''}></div>`;}).join('')}</section>`;};
+ el.innerHTML=`<div class="chartcard body-card"><h3>Замеры тела <span class="scalehint">раз в месяц</span></h3><div class="body-meta">Последний: ${keys.length?fmtDateRu(keys.at(-1)):'нет замеров'}</div><select id="bodyPeriodSelect" class="body-select" aria-label="Период замеров">${[[1,'1 месяц'],[2,'2 месяца'],[3,'3 месяца'],[4,'4 месяца'],[5,'5 месяцев'],[6,'Полгода'],[9,'9 месяцев'],[12,'1 год'],['all','Всё время']].map(([v,n])=>`<option value="${v}" ${String(v)===bodyPeriod?'selected':''}>${n}</option>`).join('')}</select><div class="body-legend">Текущий обхват · изменение, см</div><div class="body-map"><div class="body-side">${[0,2,4,6].map(group).join('')}</div><div class="body-figure"><svg viewBox="0 0 130 540" role="img" aria-label="Места измерения тела"><g fill="var(--card2)" stroke="var(--muted)" stroke-width="1.5"><ellipse cx="65" cy="43" rx="19" ry="25"/><path d="M54 68 L53 83 Q27 85 19 112 L2 270 Q5 281 15 274 L37 157 L43 211 L37 276 L43 352 L48 493 L62 493 L65 342 L68 493 L82 493 L87 352 L93 276 L87 211 L93 157 L115 274 Q125 281 128 270 L111 112 Q103 85 77 83 L76 68Z"/></g><g fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"><path class="measure-mark" d="M22 111 Q65 124 108 111"/><path class="measure-mark" d="M39 151 Q65 160 91 151"/><path class="measure-mark" d="M16 167 Q25 176 34 167"/><path class="measure-mark" stroke="#e6b353" d="M43 211 Q65 219 87 211"/><path class="measure-mark" d="M8 231 Q16 239 22 231"/><path class="measure-mark" d="M38 274 Q65 284 92 274"/><path class="measure-mark" d="M42 347 Q52 355 63 347"/><path class="measure-mark" d="M68 433 Q77 441 85 433"/></g><g stroke="var(--muted)" stroke-dasharray="3 3" opacity=".7"><path d="M0 111H22 M91 151H130 M0 167H16 M87 211H130 M0 231H8 M92 274H130 M0 347H42 M85 433H130"/></g></svg></div><div class="body-side">${[1,3,5,7].map(group).join('')}</div></div><p id="bodyTip" class="body-tip" aria-live="polite">Нажми на название, чтобы узнать, как измерять. Л — левая, П — правая.</p><div class="body-date">Дата записи: <b>${fmtDateRu(d)}</b></div><button class="mb-btn" id="mbSaveBody" ${disabled?'disabled':''}>Сохранить замеры</button><p class="mb-muted">Утром, без тренировки, в одинаковых условиях. Пустые поля не меняют сохранённые значения. Обхват не равен массе мышц.</p></div><div class="chartcard"><h3>Динамика и история</h3><select id="bodyMetricSelect" class="body-select" aria-label="Показатель графика">${BODY_FIELDS.map(([k,n])=>`<option value="${k}" ${k===bodyMetric?'selected':''}>${n}</option>`).join('')}</select><h3 id="bodyChartTitle"></h3><p class="body-empty" id="bodyChartEmpty">Нет замеров для этого показателя</p><canvas id="mbBodyChart"></canvas><div class="body-history" id="bodyHistory"></div><button class="body-delete" id="bodyDeleteOne" ${disabled||!records[d]?'disabled':''}>Удалить выбранный показатель</button><button class="body-delete" id="bodyDelete" ${disabled||!records[d]?'disabled':''}>Удалить замеры выбранной даты</button></div><div id="photo84"></div>`;
+ el.querySelector('#bodyPeriodSelect').onchange=e=>{bodyPeriod=e.target.value;prefSet('mb84bodyPeriod',bodyPeriod);renderBodyProgress();};
+ el.querySelectorAll('[data-body]').forEach(i=>{if(!disabled){const draft=prefGet('mb84draft:'+d+':'+i.dataset.body,null);if(draft!==null)i.value=draft;i.oninput=()=>prefSet('mb84draft:'+d+':'+i.dataset.body,i.value);}i.onfocus=()=>{const j=bodyGroups.findIndex(g=>g[1].includes(i.dataset.body));el.querySelector('#bodyTip').textContent=bodyGroups[j][2];el.querySelectorAll('.body-figure .measure-mark').forEach((p,k)=>p.classList.toggle('highlight',k===j));};});
  el.querySelectorAll('[data-tip]').forEach(b=>b.onclick=()=>{const g=bodyGroups[+b.dataset.tip];el.querySelector('#bodyTip').textContent=g[0]+': '+g[2];bodyMetric=g[1][0];el.querySelector('#bodyMetricSelect').value=bodyMetric;redrawBodyChart();});
  el.querySelector('#bodyMetricSelect').onchange=e=>{bodyMetric=e.target.value;redrawBodyChart();};
- el.querySelector('#mbSaveBody').onclick=()=>{if(disabled)return;const obj={...(records[d]||{})};let count=0;for(const i of el.querySelectorAll('[data-body]')){const raw=i.value.trim().replace(',','.');if(!raw)continue;const v=Number(raw);if(!/^\d+(\.\d+)?$/.test(raw)||!Number.isFinite(v)||v<10||v>250){toast('Проверь замеры: от 10 до 250 см');i.focus();return;}obj[i.dataset.body]=Math.round(v*10)/10;count++;}if(!count){toast('Введи хотя бы один замер');return;}state.bodyMeasures??={};state.bodyMeasures[d]=obj;saveStateImmediate();renderBodyProgress();toast('Замеры сохранены');};
- el.querySelector('#bodyDelete').onclick=()=>{if(disabled||!records[d]||!confirm('Удалить все замеры выбранной даты?'))return;delete state.bodyMeasures[d];saveStateImmediate();renderBodyProgress();};redrawBodyChart();
+ el.querySelector('#mbSaveBody').onclick=()=>{if(disabled)return;const obj={...(records[d]||{})};let count=0;for(const i of el.querySelectorAll('[data-body]')){const raw=i.value.trim().replace(',','.');if(!raw)continue;const v=Number(raw);if(!/^\d+(\.\d+)?$/.test(raw)||!Number.isFinite(v)||v<10||v>(['armL','armR','foreL','foreR','calfL','calfR'].includes(i.dataset.body)?100:250)){toast('Проверь обхват в сантиметрах');i.focus();return;}obj[i.dataset.body]=Math.round(v*10)/10;count++;}if(!count){toast('Введи хотя бы один замер');return;}state.bodyMeasures??={};state.bodyMeasures[d]=obj;clearBodyDraft(d);saveStateImmediate();renderBodyProgress();toast('Замеры сохранены');};
+ el.querySelector('#bodyDeleteOne').onclick=()=>{if(disabled||!records[d]?.[bodyMetric]||!confirm('Удалить выбранный показатель?'))return;delete state.bodyMeasures[d][bodyMetric];if(!Object.keys(state.bodyMeasures[d]).length)delete state.bodyMeasures[d];clearBodyDraft(d);saveStateImmediate();renderBodyProgress();};
+ el.querySelector('#bodyDelete').onclick=()=>{if(disabled||!records[d]||!confirm('Удалить все замеры выбранной даты?'))return;delete state.bodyMeasures[d];clearBodyDraft(d);saveStateImmediate();renderBodyProgress();};redrawBodyChart();renderPhotos();
 }
-function renderNutritionProgress(){const el=document.getElementById('nutritionProgress');if(!el)return;const S=getActiveState(),d=currentKey(),ro=isReadOnly(),g=nutritionTargets(S),ad=trendAdvice(S,d>todayKey()?todayKey():d);el.innerHTML=`<div class="chartcard"><h3>🎯 Нормы и анализ питания</h3><p class="mb-muted">${safeText(ad.msg)}</p>${S.profile.goal==='gain'?`<div class="mb-fields">${[['k','Калории',g.k],['p','Белок, г',g.p],['f','Жиры, г',g.f],['w','Вода, мл (ориентир)',g.w]].map(([k,n,v])=>`<label>${n}<input id="mb-${k}" type="number" value="${v}" ${ro?'disabled':''}></label>`).join('')}</div><p>Углеводы: ${g.c} г (расчёт из калорий)</p><button class="mb-btn" id="mbSaveNorm" ${ro?'disabled':''}>Сохранить нормы</button>${ad.delta&&!ro?'<button class="mb-btn" id="mbIncrease">Предложение: +150 ккал</button>':''}`:'<p>Индивидуальные нормы доступны в режиме набора массы.</p>'}</div>`;const norm=el.querySelector('#mbSaveNorm');if(norm)norm.onclick=()=>{if(ro)return;const n=Object.fromEntries(['k','p','f','w'].map(k=>[k,+el.querySelector('#mb-'+k).value]));if(n.k<1800||n.k>4500||n.p<80||n.p>220||n.f<45||n.f>160||n.w<500||n.w>5000||n.k-4*n.p-9*n.f<400){toast('Проверь значения норм');return;}state.profile.nutrition=n;saveStateImmediate();renderAll();toast('Нормы сохранены');};const invalid=(S.customFoods||[]).filter(foodInvalid);if(invalid.length){const box=document.createElement('div');box.className='chartcard';box.innerHTML='<h3>⚠️ Проверка продуктов</h3><p class="mb-muted">Ошибочные продукты исключены из выбора. История не изменена. Введи данные с этикетки на 100 г.</p>'+invalid.map((f,i)=>`<details><summary>${safeText(f.name)}</summary><div class="mb-fields">${[['kcal','Ккал'],['protein','Белки'],['fat','Жиры'],['carbs','Углеводы']].map(([k,n])=>`<label>${n}<input type="number" step="0.1" data-fix="${i}-${k}" value="${Number(f[k])||0}" ${ro?'disabled':''}></label>`).join('')}</div><button class="mb-btn" data-fixsave="${i}" ${ro?'disabled':''}>Исправить продукт</button></details>`).join('');el.append(box);box.querySelectorAll('[data-fixsave]').forEach(b=>b.onclick=()=>{if(ro)return;const i=+b.dataset.fixsave,f=invalid[i],n=Object.fromEntries(['kcal','protein','fat','carbs'].map(k=>[k,+box.querySelector(`[data-fix="${i}-${k}"]`).value]));if(!validateFood(n,100))return;Object.assign(f,n);saveStateImmediate();renderAll();});}const inc=el.querySelector('#mbIncrease');if(inc)inc.onclick=()=>{if(ro||g.k+150>4500||!confirm('Увеличить дневной ориентир на 150 ккал?'))return;state.profile.nutrition={...g,k:g.k+150};saveStateImmediate();renderAll();};}
+function renderNutritionProgress(){const el=document.getElementById('nutritionProgress');if(!el)return;const S=getActiveState(),d=currentKey(),ro=isReadOnly(),g=nutritionTargets(S),ad=trendAdvice(S,d>todayKey()?todayKey():d);el.innerHTML=`<details class="chartcard"><summary>Нормы и анализ питания</summary><p class="mb-muted">${safeText(ad.msg)}</p>${S.profile.goal==='gain'?`<div class="mb-fields">${[['k','Калории',g.k],['p','Белок, г',g.p],['f','Жиры, г',g.f],['w','Вода, мл (ориентир)',g.w]].map(([k,n,v])=>`<label>${n}<input id="mb-${k}" type="number" value="${v}" ${ro?'disabled':''}></label>`).join('')}</div><p>Углеводы: ${g.c} г (расчёт из калорий)</p><button class="mb-btn" id="mbSaveNorm" ${ro?'disabled':''}>Сохранить нормы</button>${ad.delta&&!ro?'<button class="mb-btn" id="mbIncrease">Предложение: +150 ккал</button>':''}`:'<p>Индивидуальные нормы доступны в режиме набора массы.</p>'}</details>`;const norm=el.querySelector('#mbSaveNorm');if(norm)norm.onclick=()=>{if(ro)return;const n=Object.fromEntries(['k','p','f','w'].map(k=>[k,+el.querySelector('#mb-'+k).value]));if(n.k<1800||n.k>4500||n.p<80||n.p>220||n.f<45||n.f>160||n.w<500||n.w>5000||n.k-4*n.p-9*n.f<400){toast('Проверь значения норм');return;}state.profile.nutrition=n;saveStateImmediate();renderAll();toast('Нормы сохранены');};const invalid=(S.customFoods||[]).filter(foodInvalid);if(invalid.length){const box=document.createElement('div');box.className='chartcard';box.innerHTML='<h3>⚠️ Проверка продуктов</h3><p class="mb-muted">Ошибочные продукты исключены из выбора. История не изменена. Введи данные с этикетки на 100 г.</p>'+invalid.map((f,i)=>`<details><summary>${safeText(f.name)}</summary><div class="mb-fields">${[['kcal','Ккал'],['protein','Белки'],['fat','Жиры'],['carbs','Углеводы']].map(([k,n])=>`<label>${n}<input type="number" step="0.1" data-fix="${i}-${k}" value="${Number(f[k])||0}" ${ro?'disabled':''}></label>`).join('')}</div><button class="mb-btn" data-fixsave="${i}" ${ro?'disabled':''}>Исправить продукт</button></details>`).join('');el.append(box);box.querySelectorAll('[data-fixsave]').forEach(b=>b.onclick=()=>{if(ro)return;const i=+b.dataset.fixsave,f=invalid[i],n=Object.fromEntries(['kcal','protein','fat','carbs'].map(k=>[k,+box.querySelector(`[data-fix="${i}-${k}"]`).value]));if(!validateFood(n,100))return;Object.assign(f,n);saveStateImmediate();renderAll();});}const inc=el.querySelector('#mbIncrease');if(inc)inc.onclick=()=>{if(ro||g.k+150>4500||!confirm('Увеличить дневной ориентир на 150 ккал?'))return;state.profile.nutrition={...g,k:g.k+150};saveStateImmediate();renderAll();};}
+
+function drawWeightTrend(points,labels){document.getElementById('weightTrend84')?.remove();if(points.length<3)return;const c=document.getElementById('chartWeight'),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const n=points.length,mx=points.reduce((a,p)=>a+p.x,0)/n,my=points.reduce((a,p)=>a+p.y,0)/n,den=points.reduce((a,p)=>a+(p.x-mx)**2,0);if(!den)return;const slope=points.reduce((a,p)=>a+(p.x-mx)*(p.y-my),0)/den;const trend=document.getElementById('weightTrend84')||document.createElement('p');trend.id='weightTrend84';trend.className='mb-muted';trend.textContent='Линейный тренд: '+(slope>=0?'+':'')+Math.round(slope*7000)+' г/нед. (оценка)';c.after(trend);}
+function prefGet(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v);}catch{return d;}}
+function prefSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch{}}
+function monthBack(key,n){const d=parseKey(key),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()-n);const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();d.setDate(Math.min(day,last));return dateKey(d);}
+function progressLength(end){if(chartScale===0){const S=getActiveState(),keys=[...Object.keys(S.weights||{}),...Object.keys(S.meals||{}),...Object.keys(S.extras||{}),...Object.keys(S.modes||{})].filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&k<=end).sort();return keys.length?Math.min(3660,Math.max(1,Math.round((parseKey(end)-parseKey(keys[0]))/86400000)+1)):1;}const m={30:1,60:2,90:3,120:4,150:5,180:6,270:9,365:12}[chartScale];return m?Math.round((parseKey(end)-parseKey(monthBack(end,m)))/86400000)+1:Math.max(1,chartScale);}
+function clearBodyDraft(d){BODY_FIELDS.forEach(([k])=>{try{localStorage.removeItem('mb84draft:'+d+':'+k);}catch{}});}
+function rememberFood(name,portion){state.recentFoods=[{name,portion},...(state.recentFoods||[]).filter(x=>x.name!==name)].slice(0,20);}
+function foodRank(name){return (state.favoriteFoods||[]).includes(name)?100:Math.max(0,20-(state.recentFoods||[]).findIndex(x=>x.name===name))*((state.recentFoods||[]).some(x=>x.name===name)?1:0);}
+function mealSnapshot(d,id){const m=MEALS.find(x=>x.id===id),md=getMealData(d,id),v=m.variants.find(x=>x.id===md._activeVariant);return [...(v?.items||[]).filter(x=>md[md._activeVariant]?.[x.id]).map(x=>({name:x.name||x.n||x.label||'Продукт',kcal:x.k,protein:x.p,fat:x.f,carbs:x.c,portion:null})),...getExtras(d,id).map(x=>({...x}))];}
+function renderQuick(){const el=document.getElementById('quick84');if(!el)return;if(isReadOnly()||currentKey()>todayKey()){el.hidden=true;return;}el.hidden=false;const foods=allFoods().slice().sort((a,b)=>foodRank(b.name)-foodRank(a.name));const list=foods.slice(0,6);el.innerHTML=`<h3>Быстро добавить</h3><select class="body-select" id="quickMeal">${MEALS.map(m=>`<option value="${m.id}">${safeText(m.name||m.title||m.id)}</option>`).join('')}</select><div class="quick-grid">${list.map((f,i)=>`<div class="quick-item"><button data-qfood="${i}">${safeText(f.name)} <small>＋</small></button><button data-qfav="${i}" aria-label="Избранное">${(state.favoriteFoods||[]).includes(f.name)?'★':'☆'}</button></div>`).join('')}</div><div class="quick-actions"><button id="quickSearch">Все продукты</button><button id="quickYesterday">Повторить вчера</button><button id="quickSave">Сохранить приём</button></div><div id="quickTemplates">${(state.mealTemplates||[]).map((x,i)=>`<div class="mb-line"><button data-template="${i}">${safeText(x.name)} ＋</button><button data-remove-template="${i}" aria-label="Удалить шаблон">×</button></div>`).join('')}</div>`;const sel=el.querySelector('#quickMeal');sel.value=prefGet('mb84meal',MEALS[0].id);if(!sel.value)sel.selectedIndex=0;sel.onchange=()=>prefSet('mb84meal',sel.value);const append=items=>{if(!items.length){toast('Нет записанных продуктов');return;}const d=currentKey(),id=sel.value;state.extras[d]??={};state.extras[d][id]??=[];state.extras[d][id].push(...items.map(x=>({...x})));invalidateComplete();saveStateImmediate();renderAll();toast('Приём добавлен');};el.querySelectorAll('[data-qfood]').forEach(b=>b.onclick=()=>{currentMealId=sel.value;openPortion(list[+b.dataset.qfood]);});el.querySelectorAll('[data-qfav]').forEach(b=>b.onclick=()=>{const n=list[+b.dataset.qfav].name;state.favoriteFoods??=[];state.favoriteFoods=state.favoriteFoods.includes(n)?state.favoriteFoods.filter(x=>x!==n):[...state.favoriteFoods,n];saveStateImmediate();renderQuick();});el.querySelector('#quickSearch').onclick=()=>openFoodModal(sel.value);el.querySelector('#quickYesterday').onclick=()=>{const items=mealSnapshot(addDays(currentKey(),-1),sel.value);if(items.length&&confirm('Добавить вчерашний приём к текущим записям?'))append(items);else if(!items.length)toast('Вчера нет записей');};el.querySelector('#quickSave').onclick=()=>{const items=mealSnapshot(currentKey(),sel.value);if(!items.length){toast('Сначала запиши еду');return;}const name=prompt('Название приёма пищи');if(!name?.trim())return;state.mealTemplates??=[];state.mealTemplates.push({name:name.trim().slice(0,80),items});saveStateImmediate();renderQuick();};el.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>{if(confirm('Добавить сохранённый приём?'))append(state.mealTemplates[+b.dataset.template].items);});el.querySelectorAll('[data-remove-template]').forEach(b=>b.onclick=()=>{if(confirm('Удалить шаблон?')){state.mealTemplates.splice(+b.dataset.removeTemplate,1);saveStateImmediate();renderQuick();}});}
+function renderProgressSummary(days){const el=document.getElementById('progressSummary'),S=getActiveState(),keys=Object.keys(S.weights||{}).filter(k=>k>=days[0]&&k<=days.at(-1)).sort(),span=keys.length>1?(parseKey(keys.at(-1))-parseKey(keys[0]))/86400000:0,delta=span?S.weights[keys.at(-1)]-S.weights[keys[0]]:null,rate=span?delta*7/span:null,full=days.filter(isComplete),avg=full.length?Math.round(full.reduce((a,k)=>a+sumDay(k).k,0)/full.length):null;el.innerHTML=`<div class="chartcard"><h3>Итоги периода</h3><div class="gain-row"><div class="gain-cell"><div class="gv">${delta===null?'—':(delta>0?'+':'')+delta.toFixed(1)}</div><div class="gl">кг за период</div></div><div class="gain-cell"><div class="gv">${rate===null?'—':Math.round(rate*1000)}</div><div class="gl">г / неделю</div></div><div class="gain-cell"><div class="gv">${avg??'—'}</div><div class="gl">ккал / день</div></div></div><p class="mb-muted">Полных дней: ${full.length}/${days.length}. ${span<21?'Для оценки темпа нужны записи минимум за 3 недели.':rate>0.005*S.weights[keys.at(-1)]?'Темп высокий: проверь динамику талии.':rate<0.0025*S.weights[keys.at(-1)]?'Темп ниже ориентира; проверь полноту питания.':'Темп в пределах ориентира.'}</p></div>`;}
+function renderReminder(){const el=document.getElementById('reminder84');el.hidden=isReadOnly()||currentKey()!==todayKey();if(el.hidden)return;const on=prefGet('mb84reminders',false),lastW=Object.keys(state.weights||{}).sort().at(-1),lastB=Object.keys(state.bodyMeasures||{}).sort().at(-1),d=todayKey(),notes=[];if(!lastW||lastW<=addDays(d,-7))notes.push('Пора взвеситься');if(!lastB||lastB<=monthBack(d,1))notes.push('Пора сделать замеры');if(new Date().getHours()>=19&&!isComplete(d))notes.push('Проверь дневник питания');el.innerHTML=`<label class="mb-check"><input type="checkbox" ${on?'checked':''}> Напоминания в приложении</label>${on?`<p class="mb-muted">${notes.join(' · ')||'На сегодня всё в порядке'}</p>`:''}`;el.querySelector('input').onchange=e=>{prefSet('mb84reminders',e.target.checked);renderReminder();};}
+function renderMonthly(){const el=document.getElementById('monthly84'),S=getActiveState(),end=currentKey()>todayKey()?todayKey():currentKey(),start=monthBack(end,1),keys=Object.keys(S.weights||{}).filter(k=>k>=start&&k<=end).sort(),full=Array.from({length:Math.round((parseKey(end)-parseKey(start))/86400000)+1},(_,i)=>addDays(start,i)).filter(isComplete),gain=gainStats();el.innerHTML=`<details class="chartcard"><summary>Отчёт за месяц и достижения</summary><p>Вес: ${keys.length>1?(S.weights[keys.at(-1)]-S.weights[keys[0]]).toFixed(1)+' кг':'Недостаточно замеров'}</p><p>Полных дней питания: ${full.length}</p><p>Средняя калорийность: ${full.length?Math.round(full.reduce((a,k)=>a+sumDay(k).k,0)/full.length)+' ккал':'—'}</p>${BODY_FIELDS.map(([k,n])=>{const r=S.bodyMeasures||{},ds=Object.keys(r).filter(d=>d>=start&&d<=end&&r[d][k]>0).sort();return ds.length>1?`<div class="mb-line">${n}<b>${(r[ds.at(-1)][k]-r[ds[0]][k]).toFixed(1)} см</b></div>`:'';}).join('')}<p>${gain.gained>=1?'✓ Первый килограмм набран. ':''}${gain.pct>=100?'✓ Цель достигнута. ':''}${full.length>=28?'✓ 28 полных дней питания. ':''}</p><p class="mb-muted">${safeText(trendAdvice(S,end).msg)}</p></details>`;}
+function photoOp(mode,fn){return new Promise((resolve,reject)=>{const r=indexedDB.open('massBuilderPhotos84',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos',{keyPath:'id'});r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,tx=db.transaction('photos',mode),req=fn(tx.objectStore('photos'));tx.oncomplete=()=>{db.close();resolve(req.result);};tx.onerror=()=>{db.close();reject(tx.error);};};});}
+let photoUrls=[];
+async function renderPhotos(){const el=document.getElementById('photo84');if(!el||isReadOnly())return;el.innerHTML='<details class="chartcard"><summary>Фотодневник · только на устройстве</summary><p class="mb-muted">Фото не входят в обычный JSON-бэкап. Экспортируй отдельно.</p><select id="photoPose" class="body-select"><option>Спереди</option><option>Сбоку</option><option>Сзади</option></select><input id="photoFile" type="file" accept="image/*"><button class="mb-btn" id="photoAdd">Сохранить фото за выбранную дату</button><div id="photoList"></div><button class="mb-btn" id="photoExport">Экспорт фото</button><label>Импорт фото <input id="photoImport" type="file" accept="application/json"></label></details>';try{const rows=await photoOp('readonly',s=>s.getAll());if(!el.isConnected)return;const list=el.querySelector('#photoList'),pose=el.querySelector('#photoPose');const show=()=>{photoUrls.forEach(URL.revokeObjectURL);photoUrls=[];const items=rows.filter(x=>x.pose===pose.value).sort((a,b)=>a.date.localeCompare(b.date));list.innerHTML=items.length?`<select id="photoA" class="body-select">${items.map((x,i)=>`<option value="${i}">${x.date}</option>`).join('')}</select><select id="photoB" class="body-select">${items.map((x,i)=>`<option value="${i}" ${i===items.length-1?'selected':''}>${x.date}</option>`).join('')}</select><div style="position:relative;aspect-ratio:3/4;overflow:hidden"><img id="imgA" style="position:absolute;width:100%;height:100%;object-fit:contain"><img id="imgB" style="position:absolute;width:100%;height:100%;object-fit:contain"></div><input id="photoSlider" type="range" min="0" max="100" value="50" style="width:100%"><button id="photoDelete" class="body-delete">Удалить второе фото</button>`:'<p>Нет фотографий</p>';if(!items.length)return;const update=()=>{photoUrls.forEach(URL.revokeObjectURL);photoUrls=[];['A','B'].forEach(k=>{const u=URL.createObjectURL(items[+list.querySelector('#photo'+k).value].blob);photoUrls.push(u);list.querySelector('#img'+k).src=u;});};list.querySelectorAll('select').forEach(x=>x.onchange=update);list.querySelector('#photoSlider').oninput=e=>list.querySelector('#imgB').style.clipPath=`inset(0 0 0 ${e.target.value}%)`;list.querySelector('#imgB').style.clipPath='inset(0 0 0 50%)';list.querySelector('#photoDelete').onclick=async()=>{if(confirm('Удалить фото?')){await photoOp('readwrite',s=>s.delete(items[+list.querySelector('#photoB').value].id));renderPhotos();}};update();};pose.onchange=show;show();el.querySelector('#photoAdd').onclick=async()=>{try{const f=el.querySelector('#photoFile').files[0],date=currentKey();if(!f||!f.type.startsWith('image/')||f.size>20e6||date>todayKey()){toast('Выбери фото до 20 МБ');return;}const id=date+pose.value;if(rows.some(x=>x.id===id)&&!confirm('Заменить фото?'))return;await photoOp('readwrite',s=>s.put({id,date,pose:pose.value,blob:f}));renderPhotos();}catch{toast('Ошибка сохранения фото');}};el.querySelector('#photoExport').onclick=async()=>{const data=await Promise.all(rows.map(async x=>({date:x.date,pose:x.pose,data:await new Promise((r,j)=>{const f=new FileReader();f.onload=()=>r(f.result);f.onerror=j;f.readAsDataURL(x.blob);})})));const u=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='mass-builder-photos.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};el.querySelector('#photoImport').onchange=async e=>{try{const f=e.target.files[0];if(!f||f.size>100e6)return;const data=JSON.parse(await f.text());if(!Array.isArray(data)||!confirm('Импортировать фото? Совпадающие даты заменятся.'))return;for(const x of data){if(!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!['Спереди','Сбоку','Сзади'].includes(x.pose)||!/^data:image\//.test(x.data))throw Error();const blob=await(await fetch(x.data)).blob();await photoOp('readwrite',s=>s.put({id:x.date+x.pose,date:x.date,pose:x.pose,blob}));}renderPhotos();}catch{toast('Ошибка импорта фото');}};}catch{el.innerHTML='<p>Хранилище фото недоступно.</p>';}}
 
 loadState();
 loadTrainerSettings();
@@ -2486,14 +2502,7 @@ stripAnchor = todayKey();
 autoSnapshot();
 bindBaseEvents();
 bindMealEvents();
-// восстановить активную кнопку диапазона
-(function(){
-  const btns = document.querySelectorAll('#scaleSeg button');
-  btns.forEach(x=>{
-    const on = (+x.dataset.scale === chartScale);
-    x.classList.toggle('on', on);
-  });
-})();
+document.getElementById('scaleSeg').value=String(chartScale); if(!document.getElementById('scaleSeg').value){chartScale=28;document.getElementById('scaleSeg').value='28';}
 renderAll();
 updateBackupInfo();
 
