@@ -1,10 +1,10 @@
-const CACHE = 'mass-builder-v88';
+const CACHE = 'mass-builder-v881';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './app.js?v=8.8',
-  './data.js?v=8.8',
+  './app.js?v=8.8.1',
+  './data.js?v=8.8.1',
   './icon-192.png',
   './body-carbon.webp',
   './icon-512.png'

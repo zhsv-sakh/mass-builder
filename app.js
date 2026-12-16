@@ -11,7 +11,7 @@ const LS_LAST_BACKUP = 'massBuilderV6_lastBackup';
 const LS_AUTO = 'massBuilderV6_autobackup';
 const LS_BEFORE_IMPORT = 'massBuilderV6_before_import';
 const ONBOARD_KEY = 'massBuilderV7_onboarded';
-const STATE_VERSION = '8.8';
+const STATE_VERSION = '8.8.1';
 
 const LS_SYNC = 'massBuilderV6_sync';
 const LS_CLIENTS = 'massBuilderV6_clients';
@@ -724,6 +724,18 @@ function renderTotals(){
 }
 function renderBarsAndTotals(){ renderBars(); renderTotals(); renderNutrition(); }
 
+function mealStatus881(variant, checked, extras, kcal, protein){
+  const items=variant?.items||[];
+  if(!items.some(it=>checked[it.id])&&!extras.length) return ['empty','Не заполнено'];
+  const goalK=items.reduce((a,it)=>a+it.k,0),goalP=items.reduce((a,it)=>a+it.p,0);
+  if(!goalK) return ['free','Без плана'];
+  return kcal<goalK*.8||protein<goalP*.8?['low','Ниже плана']:['ok','По плану'];
+}
+function paintMeal881(card, variant, checked, extras, kcal, protein){
+  const [status,label]=mealStatus881(variant,checked,extras,kcal,protein);
+  card.dataset.status881=status;
+  const node=card.querySelector('.meal-status881');if(node)node.textContent=label;
+}
 function updateMealKcal(mealId){
   const meal = meals88().find(m=>m.id===mealId);
   if(!meal) return;
@@ -741,6 +753,7 @@ function updateMealKcal(mealId){
   if(kcalEl) kcalEl.innerHTML = `<b>${fmt(k)}</b><span>ккал</span>`;
   const line2 = card.querySelector('.mealhead .line2');
   if(line2) line2.textContent = mealTime(meal) + ' · Б' + fmt(p) + ' Ж' + fmt(f) + ' У' + fmt(c);
+  paintMeal881(card,v,checked,extras,k,p);
 }
 
 /* ============================================================
@@ -775,7 +788,7 @@ function renderMeals(){
         <div class="emoji">${safeText(meal.emoji)}</div>
         <div class="meta">
           <div class="title">${safeText(meal.title)}</div>
-          <div class="line2">${mealTime(meal)} · Б${fmt(p)} Ж${fmt(f)} У${fmt(c)}</div>
+          <div class="line2">${mealTime(meal)} · Б${fmt(p)} Ж${fmt(f)} У${fmt(c)}</div><span class="meal-status881"></span>
         </div>
         <div class="kcal">
           <b>${fmt(k)}</b>
@@ -817,6 +830,7 @@ function renderMeals(){
         <button class="btn add" data-meal="${meal.id}" data-add="1">+ Добавить еду</button>
       </div>
     `;
+    paintMeal881(card,v,checked,extras,k,p);
     wrap.appendChild(card);
     card.querySelector('.toggle88').onclick=()=>{const key=date+'|'+meal.id; if(expanded88.has(key))expanded88.delete(key);else expanded88.add(key);renderMeals();};
     if(!isReadOnly()&&date<=todayKey()){const b=document.createElement('button');b.className='quickadd88';b.textContent='+ Еда';b.onclick=()=>openFoodModal(meal.id);card.querySelector('.mealhead').append(b);}
@@ -1581,7 +1595,7 @@ function renderProgress(){
   );
 
   renderTrainings();
-  renderNutritionProgress();renderProgressSummary(days);renderForecast85();renderMonthly();
+  renderNutritionProgress();renderForecast85();
 }
 
 /* ============================================================
@@ -2489,12 +2503,15 @@ function renderBodyTable(el,records,keys){
  const host=el.querySelector('#bodyHistory');
  if(!dates.length){host.textContent='Нет замеров за выбранный период';return;}
  const val=(d,k)=>Number(records[d]?.[k])>0?Number(records[d][k]):null;
- host.innerHTML=`<p class="mb-muted">Все показатели в см · Δ между первым и последним доступным замером в периоде. Пропуски — «—».</p><div class="body-table-scroll" tabindex="0" aria-label="История замеров, прокручиваемая таблица"><table class="body-table"><thead><tr><th scope="col">Показатель</th><th scope="col">Δ, см</th>${dates.map(d=>`<th scope="col">${safeText(fmtDateRu(d))}</th>`).join('')}</tr></thead><tbody>${BODY_FIELDS.map(([k,n])=>{const ds=dates.filter(d=>val(d,k)!==null),delta=ds.length>1?Math.round((val(ds[0],k)-val(ds.at(-1),k))*10)/10:null;return `<tr><th scope="row">${safeText(n)}</th><td>${delta===null?'—':(delta>0?'+':'')+delta.toFixed(1)}</td>${dates.map(d=>`<td>${val(d,k)?.toFixed(1)??'—'}</td>`).join('')}</tr>`;}).join('')}</tbody></table></div>`;
+ host.innerHTML=`<p class="mb-muted">См · Δ за период · новые даты слева</p><div class="body-table-scroll" tabindex="0" aria-label="История замеров, прокручиваемая таблица"><table class="body-table"><thead><tr><th scope="col">Показатель</th><th scope="col">Δ, см</th>${dates.map(d=>`<th scope="col">${safeText(d.slice(8,10)+"."+d.slice(5,7)+"."+d.slice(2,4))}</th>`).join('')}</tr></thead><tbody>${BODY_FIELDS.map(([k,n])=>{const ds=dates.filter(d=>val(d,k)!==null),delta=ds.length>1?Math.round((val(ds[0],k)-val(ds.at(-1),k))*10)/10:null;return `<tr><th scope="row">${safeText(n.replace("Плечевой обхват","Плечи").replace(/ лев(ый|ое|ая)$/, " Л").replace(/ прав(ый|ое|ая)$/, " П"))}</th><td>${delta===null?'—':(delta>0?'+':'')+delta.toFixed(1)}</td>${dates.map(d=>`<td>${val(d,k)?.toFixed(1)??'—'}</td>`).join('')}</tr>`;}).join('')}</tbody></table></div>`;
 }
 function renderBodyProgress(){
  const el=document.getElementById('bodyProgress'), S=getActiveState(),d=currentKey(),ro=isReadOnly(),records=S.bodyMeasures||{},keys=Object.keys(records).filter(k=>k<=d).sort(),disabled=ro||d>todayKey();
  const group=i=>{const [name,fields]=bodyGroups[i];return `<section class="body-group" data-group="${i}"><button class="body-name" data-tip="${i}">${name} <span>ⓘ</span></button>${fields.map((k,j)=>{const st=bodyStats(records,keys,k),side=fields.length>1?(j?'П':'Л'):'';return `<div class="body-entry"><div class="body-value"><span>${side?side+' · ':''}${st.value===null?'—':st.value+' см'}</span><span class="body-delta ${k!=='waist'&&st.delta>0?'positive':''}" data-delta="${k}">${st.delta===null?'—':(st.delta>0?'+':'')+st.delta.toFixed(1)}</span></div><input aria-label="${BODY_FIELDS.find(x=>x[0]===k)[1]}, см" data-body="${k}" type="text" inputmode="decimal" maxlength="6" placeholder="—" value="${Number(records[d]?.[k])||''}" ${disabled?'disabled':''}></div>`;}).join('')}</section>`;};
- el.innerHTML=`<div class="chartcard body-card"><h3>Замеры тела <span class="scalehint">раз в месяц</span></h3><div class="body-meta">Последний: ${keys.length?fmtDateRu(keys.at(-1)):'нет замеров'}</div><select id="bodyPeriodSelect" class="body-select" aria-label="Период замеров">${[[1,'1 месяц'],[2,'2 месяца'],[3,'3 месяца'],[4,'4 месяца'],[5,'5 месяцев'],[6,'Полгода'],[9,'9 месяцев'],[12,'1 год'],['all','Всё время']].map(([v,n])=>`<option value="${v}" ${String(v)===bodyPeriod?'selected':''}>${n}</option>`).join('')}</select><div class="body-legend">Текущий обхват · изменение, см</div><div class="body-map"><svg class="body-connectors" aria-hidden="true"></svg><div class="body-side">${[0,2,4,6].map(group).join('')}</div><div class="body-figure"><svg viewBox="0 0 210 502" role="img" aria-label="Места измерения тела"><image href="body-carbon.webp" width="210" height="502"/><g fill="none" stroke="#51d9ef" stroke-width="3" stroke-linecap="round"><path class="measure-mark" data-zone="0" tabindex="0" role="button" aria-label="${bodyGroups[0][0]}" d="M34 104 Q105 123 176 104"/><path class="measure-mark" data-zone="1" tabindex="0" role="button" aria-label="${bodyGroups[1][0]}" d="M58 123 Q105 145 152 123"/><path class="measure-mark" data-zone="2" tabindex="0" role="button" aria-label="${bodyGroups[2][0]}" d="M30 166 Q42 178 54 166 M156 166 Q168 178 180 166"/><path class="measure-mark" data-zone="3" tabindex="0" role="button" aria-label="${bodyGroups[3][0]}" d="M65 193 Q105 203 145 193" stroke="#e6b353"/><path class="measure-mark" data-zone="4" tabindex="0" role="button" aria-label="${bodyGroups[4][0]}" d="M15 225 Q26 235 37 225 M173 225 Q184 235 195 225"/><path class="measure-mark" data-zone="5" tabindex="0" role="button" aria-label="${bodyGroups[5][0]}" d="M57 253 Q105 271 153 253"/><path class="measure-mark" data-zone="6" tabindex="0" role="button" aria-label="${bodyGroups[6][0]}" d="M58 295 Q80 309 102 295 M108 295 Q130 309 152 295"/><path class="measure-mark" data-zone="7" tabindex="0" role="button" aria-label="${bodyGroups[7][0]}" d="M70 400 Q85 410 100 400 M110 400 Q125 410 140 400"/></g></svg></div><div class="body-side">${[1,3,5,7].map(group).join('')}</div></div><p id="bodyTip" class="body-tip" aria-live="polite">Нажми на название, чтобы узнать, как измерять. Л — левая, П — правая.</p><div class="body-date">Дата записи: <b>${fmtDateRu(d)}</b></div><button class="mb-btn" id="mbSaveBody" ${disabled?'disabled':''}>Сохранить замеры</button><p class="mb-muted">Утром, без тренировки, в одинаковых условиях. Пустые поля не меняют сохранённые значения. Обхват не равен массе мышц.</p></div><div class="chartcard"><h3>Динамика и история</h3><div id="bodyHistory" class="body-history"></div><details class="body-chart-detail"><summary>График отдельного показателя</summary><select id="bodyMetricSelect" class="body-select" aria-label="Показатель графика">${BODY_FIELDS.map(([k,n])=>`<option value="${k}" ${k===bodyMetric?'selected':''}>${n}</option>`).join('')}</select><h3 id="bodyChartTitle"></h3><p class="body-empty" id="bodyChartEmpty">Нет замеров для этого показателя</p><canvas id="mbBodyChart"></canvas></details><button class="body-delete" id="bodyDeleteOne" ${disabled||!records[d]?'disabled':''}>Удалить выбранный показатель</button><button class="body-delete" id="bodyDelete" ${disabled||!records[d]?'disabled':''}>Удалить замеры выбранной даты</button></div><div id="photo84"></div>`;
+ el.innerHTML=`<div class="chartcard body-card"><h3>Замеры тела <span class="scalehint">раз в месяц</span></h3><div class="body-meta">Последний: ${keys.length?fmtDateRu(keys.at(-1)):'нет замеров'}</div><select id="bodyPeriodSelect" class="body-select" aria-label="Период замеров">${[[1,'1 месяц'],[2,'2 месяца'],[3,'3 месяца'],[4,'4 месяца'],[5,'5 месяцев'],[6,'Полгода'],[9,'9 месяцев'],[12,'1 год'],['all','Всё время']].map(([v,n])=>`<option value="${v}" ${String(v)===bodyPeriod?'selected':''}>${n}</option>`).join('')}</select><div class="body-legend">Текущий обхват · изменение, см</div><div class="body-map"><svg class="body-connectors" aria-hidden="true"></svg><div class="body-side">${[0,2,4,6].map(group).join('')}</div><div class="body-figure"><svg viewBox="0 0 210 502" role="img" aria-label="Места измерения тела"><g fill="var(--card2)" stroke="var(--muted)" stroke-width="1.7" stroke-linejoin="round"><ellipse cx="105" cy="36" rx="25" ry="32"/><path d="M86 62 L84 78 Q65 83 44 94 Q31 104 28 125 L20 185 L12 226 L8 260 Q10 275 18 270 L30 240 L44 201 L58 146 L64 184 L59 223 Q49 248 55 281 L65 342 L70 394 L70 460 L58 480 Q57 490 83 488 L94 475 L99 400 L105 320 L111 400 L116 475 L127 488 Q153 490 152 480 L140 460 L140 394 L145 342 L155 281 Q161 248 151 223 L146 184 L152 146 L166 201 L180 240 L192 270 Q200 275 202 260 L198 226 L190 185 L182 125 Q179 104 166 94 Q145 83 126 78 L124 62 Q105 76 86 62Z"/></g><g fill="none" stroke="var(--line)" stroke-width="1.5"><path d="M61 108 Q83 96 105 112 Q127 96 149 108 M105 112 L105 235 M70 244 Q105 260 140 244"/></g><g fill="none" stroke="#51d9ef" stroke-width="3" stroke-linecap="round"><path class="measure-mark" data-zone="0" tabindex="0" role="button" aria-label="${bodyGroups[0][0]}" d="M34 104 Q105 123 176 104"/><path class="measure-mark" data-zone="1" tabindex="0" role="button" aria-label="${bodyGroups[1][0]}" d="M58 123 Q105 145 152 123"/><path class="measure-mark" data-zone="2" tabindex="0" role="button" aria-label="${bodyGroups[2][0]}" d="M30 166 Q42 178 54 166 M156 166 Q168 178 180 166"/><path class="measure-mark" data-zone="3" tabindex="0" role="button" aria-label="${bodyGroups[3][0]}" d="M65 193 Q105 203 145 193" stroke="#e6b353"/><path class="measure-mark" data-zone="4" tabindex="0" role="button" aria-label="${bodyGroups[4][0]}" d="M15 225 Q26 235 37 225 M173 225 Q184 235 195 225"/><path class="measure-mark" data-zone="5" tabindex="0" role="button" aria-label="${bodyGroups[5][0]}" d="M57 253 Q105 271 153 253"/><path class="measure-mark" data-zone="6" tabindex="0" role="button" aria-label="${bodyGroups[6][0]}" d="M58 295 Q80 309 102 295 M108 295 Q130 309 152 295"/><path class="measure-mark" data-zone="7" tabindex="0" role="button" aria-label="${bodyGroups[7][0]}" d="M70 400 Q85 410 100 400 M110 400 Q125 410 140 400"/></g></svg></div><div class="body-side">${[1,3,5,7].map(group).join('')}</div></div><p id="bodyTip" class="body-tip" aria-live="polite">Нажми на название, чтобы узнать, как измерять. Л — левая, П — правая.</p><div class="body-date">Дата записи: <b>${fmtDateRu(d)}</b></div><button class="mb-btn" id="mbSaveBody" ${disabled?'disabled':''}>Сохранить замеры</button><p class="mb-muted">Утром, без тренировки, в одинаковых условиях. Пустые поля не меняют сохранённые значения. Обхват не равен массе мышц.</p></div><div class="chartcard body-history-card881"><h3>Динамика и история</h3><div id="bodyHistory" class="body-history"></div><details class="body-chart-detail"><summary>График отдельного показателя</summary><select id="bodyMetricSelect" class="body-select" aria-label="Показатель графика">${BODY_FIELDS.map(([k,n])=>`<option value="${k}" ${k===bodyMetric?'selected':''}>${n}</option>`).join('')}</select><h3 id="bodyChartTitle"></h3><p class="body-empty" id="bodyChartEmpty">Нет замеров для этого показателя</p><canvas id="mbBodyChart"></canvas></details><button class="body-delete" id="bodyDeleteOne" ${disabled||!records[d]?'disabled':''}>Удалить выбранный показатель</button><button class="body-delete" id="bodyDelete" ${disabled||!records[d]?'disabled':''}>Удалить замеры выбранной даты</button></div><div id="photo84"></div>`;
+ const formCard=el.querySelector('.body-card'),historyCard=el.querySelector('.body-history-card881');
+ const period=el.querySelector('#bodyPeriodSelect');historyCard.querySelector('h3').after(period);el.prepend(historyCard);
+ const entry=document.createElement('details');entry.className='body-entry-panel881';const summary=document.createElement('summary');summary.textContent='Схема тела и ввод замеров';entry.append(summary);formCard.before(entry);entry.append(formCard);entry.open=!!records[d] && !ro && d===todayKey();
  el.querySelector('#bodyPeriodSelect').onchange=e=>{bodyPeriod=e.target.value;prefSet('mb84bodyPeriod',bodyPeriod);renderBodyProgress();};
  el.querySelectorAll('[data-body]').forEach(i=>{if(!disabled){const draft=prefGet('mb84draft:'+d+':'+i.dataset.body,null);if(draft!==null)i.value=draft;i.oninput=()=>prefSet('mb84draft:'+d+':'+i.dataset.body,i.value);}i.onfocus=()=>{const j=bodyGroups.findIndex(g=>g[1].includes(i.dataset.body));el.querySelector('#bodyTip').textContent=bodyGroups[j][2];el.querySelectorAll('.body-figure .measure-mark').forEach((p,k)=>p.classList.toggle('highlight',k===j));};});
  el.querySelectorAll('[data-tip]').forEach(b=>b.onclick=()=>{const g=bodyGroups[+b.dataset.tip];el.querySelector('#bodyTip').textContent=g[0]+': '+g[2];bodyMetric=g[1][0];el.querySelector('#bodyMetricSelect').value=bodyMetric;redrawBodyChart();});
