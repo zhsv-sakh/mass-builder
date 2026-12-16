@@ -437,7 +437,7 @@ html:not([data-theme="light"]){--bg:#080d10;--card:#111b20;--card2:#18252b;--lin
 
 .meal.collapsed88 > :not(.mealhead){display:none}.toggle88,.quickadd88{min-height:44px;background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:4px 8px;cursor:pointer}.mealhead{align-items:center}.quickadd88{font-size:12px;color:var(--accent)}.mealconfig88,.recipeRow88{display:grid;grid-template-columns:minmax(0,1fr) 100px;gap:6px;margin:8px 0}.recipeRow88{grid-template-columns:minmax(0,1fr) 70px 36px}.mealconfig88 input,.recipeRow88 input,.recipeRow88 select,.recipeRow88 button{width:100%;min-width:0;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px;min-height:44px}.quick-item{flex-wrap:wrap}.quick-item [data-fast88]{color:var(--accent);font-size:12px}.card[hidden]{display:none!important}#recipe88{z-index:1000}#bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#bars .bar:first-child{grid-column:1/-1}#bars .barhead{flex-wrap:wrap;gap:2px}#bars .barhead span{font-size:11px}@media(max-width:350px){#bars{grid-template-columns:1fr}.mealhead{gap:4px}.quickadd88{padding:3px}}
 
-/* 8.8.1: status-driven meals, compact measurement history */
+/* 8.9: status-driven meals, compact measurement history */
 .meal[data-status881="empty"]{--m-bg:rgba(128,128,128,.07);--m-top:var(--line)}
 .meal[data-status881="empty"] .mealhead .meta,.meal[data-status881="empty"] .mealhead .kcal{color:var(--muted)}
 .meal[data-status881="empty"] .mealhead .emoji{filter:grayscale(1);opacity:.65}
@@ -453,6 +453,8 @@ html[data-theme="light"] .meal[data-status881="low"] .meal-status881{color:#b423
 .body-history-card881 .body-select{margin:4px 0 6px;min-height:34px;padding:4px 6px;font-size:13px}.body-history-card881 .mb-muted{margin:4px 0;font-size:11px}
 .body-connectors{display:none}.body-figure .measure-mark{filter:none;stroke:var(--accent);stroke-width:2;opacity:.65}.body-figure .measure-mark.highlight,.body-figure .measure-mark:focus{stroke-width:5;opacity:1}.body-figure .measure-mark.grown85{stroke-width:2}.body-entry-panel881>summary{cursor:pointer;padding:12px;color:var(--txt);font-weight:650}.body-entry-panel881{margin-bottom:12px;border:1px solid var(--line);border-radius:var(--radius)}.body-entry-panel881 .body-card{margin-bottom:0}
 @media(max-width:480px){.body-table{font-size:11px}.body-table th,.body-table td{padding:4px 5px}.body-table th:first-child{max-width:95px}}
+
+.str89 input,.str89 select,.str89 textarea{width:100%;min-width:0;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:16px}.str89 button{cursor:pointer}.set89{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px;align-items:center;margin:6px 0}.set89 button{background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px}.cal89{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.cal89 button{border:1px solid var(--line);border-radius:5px;background:var(--card2);color:var(--txt);padding:6px 0}.cal89 .logged{border-color:var(--accent)}.cal89 .done{background:#087e65;color:white}.milestone89{display:flex;justify-content:space-between;gap:4px;font-size:12px}.tabbar button{min-width:0;font-size:10px}.str89 summary{cursor:pointer}.str89 .mb-btn{margin:5px 0}
 </style>
 </head>
 <body>
@@ -502,18 +504,18 @@ html[data-theme="light"] .meal[data-status881="low"] .meal-status881{color:#b423
       </div>
     </div>
     <div class="bars" id="bars"></div>
-<div class="card" id="quick84"></div><details class="card"><summary>Помощник питания и напоминания</summary><div id="nutritionAdvice"></div><div id="reminder84"></div></details><div id="undo88" class="card" hidden><span></span> <button class="mb-btn">Отменить</button> <button class="mb-btn" id="undoClose88">×</button></div>
+<div id="finish89"></div><div class="card" id="quick84"></div><details class="card"><summary>Помощник питания и напоминания</summary><div id="nutritionAdvice"></div><div id="reminder84"></div></details><div id="undo88" class="card" hidden><span></span> <button class="mb-btn">Отменить</button> <button class="mb-btn" id="undoClose88">×</button></div>
     <div id="mealsWrap"></div>
     <div class="card">
       <h3>💊 Витамины и добавки</h3>
       <div class="vits" id="vitsWrap"></div>
-      <div class="hint">D3, Омега-3, мульти — утром. Магний и цинк — на ночь. Добавки — по индивидуальной необходимости.</div>
+      <div class="hint">Список и время приёма можно изменить в настройках. Добавки — по индивидуальной необходимости.</div>
     </div>
        <div class="totals"><div class="grid" id="totalsGrid"></div></div>
   </div>
 
   <div class="tabpage" id="tabProgress">
-<div class="chartcard periodbar"><b>Период прогресса</b><select id="scaleSeg" class="body-select"><option value="7">1 неделя</option><option value="14">2 недели</option><option value="21">3 недели</option><option value="28">4 недели</option><option value="30">1 месяц</option><option value="60">2 месяца</option><option value="90">3 месяца</option><option value="120">4 месяца</option><option value="150">5 месяцев</option><option value="180">Полгода</option><option value="270">9 месяцев</option><option value="365">1 год</option><option value="0">Всё время</option></select></div><div id="forecast85"></div>
+<div class="chartcard periodbar"><b>Период прогресса</b><select id="scaleSeg" class="body-select"><option value="7">1 неделя</option><option value="14">2 недели</option><option value="21">3 недели</option><option value="28">4 недели</option><option value="30">1 месяц</option><option value="60">2 месяца</option><option value="90">3 месяца</option><option value="120">4 месяца</option><option value="150">5 месяцев</option><option value="180">Полгода</option><option value="270">9 месяцев</option><option value="365">1 год</option><option value="0">Всё время</option></select></div><div id="forecast85"></div><div id="insights89"></div>
     <div class="chartcard">
            <h3>⚖️ Вес, кг<span class="scalehint"><span style="color:#35c759">— —</span> цель <span id="weightTargetLabel">75</span> кг</span></h3>
       <canvas id="chartWeight"></canvas>
@@ -559,12 +561,13 @@ html[data-theme="light"] .meal[data-status881="low"] .meal-status881{color:#b423
       </div>
     </div>
   <div id="nutritionProgress"></div></div>
-  <div class="tabpage" id="tabBody"><div id="bodyProgress"></div></div>
+  <div class="tabpage" id="tabStrength"><div id="strength89"></div></div><div class="tabpage" id="tabBody"><div id="bodyProgress"></div></div>
 </div>
 
 <div class="tabbar">
   <button data-tab="today" class="on"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M3 3v7m-2-7v4q2 3 4 0V3M3 10v11M21 3v18m0-18q-4 4-4 9h4"/></svg></span>Сегодня</button>
   <button data-tab="progress"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M6 15l5-5 4 3 6-7"/></svg></span>Прогресс</button>
+  <button data-tab="strength"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 9v6m4-8v10m10-10v10m4-8v6M7 12h10"/></svg></span>Силовые</button>
   <button data-tab="body"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16 16 3l5 5L8 21zM8 11l3 3m1-7 3 3m1-7 3 3"/></svg></span>Замеры</button>
   <button data-tab="settings"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/></svg></span>Настройки</button>
 </div>
@@ -640,7 +643,7 @@ html[data-theme="light"] .meal[data-status881="low"] .meal-status881{color:#b423
     <h3>⚙️ Настройки</h3>
 
     <div id="settingsSelf">
-<details class="chartcard"><summary>Эффекты приложения</summary><div id="settings85"></div></details><div id="foodAuditSelf"></div><details class="chartcard"><summary>Приёмы пищи и расписание</summary><div id="mealSettings88"></div></details>
+<details class="chartcard"><summary>Эффекты приложения</summary><div id="settings85"></div></details><div id="foodAuditSelf"></div><div id="settings89"></div><details class="chartcard"><summary>Приёмы пищи и расписание</summary><div id="mealSettings88"></div></details>
     <div class="section-title">👤 Профиль</div>
     <div class="profrow"><span>Имя</span><input type="text" id="pName" value="Виталик"></div>
     <div class="profrow"><span>Рост, см</span><input type="number" id="pHeight" value="180"></div>
@@ -763,8 +766,8 @@ html[data-theme="light"] .meal[data-status881="low"] .meal-status881{color:#b423
 
 <div class="overlay" id="recipe88"><div class="sheet"><button class="iconbtn close" id="recipeClose88">✕</button><h3>Домашнее блюдо</h3><div class="customform"><input class="full" id="recipeName88" maxlength="80" placeholder="Название блюда"><input class="full" id="recipeWeight88" type="number" min="1" placeholder="Вес готового блюда, г"></div><p class="hint">Укажи массу каждого ингредиента в соответствии с его видом в базе (сырой или готовый). КБЖУ рассчитывается на 100 г готового блюда.</p><div id="recipeRows88"></div><button class="mb-btn" id="recipeMore88">+ Ингредиент</button><button class="primary" id="recipeSave88">Сохранить рецепт</button></div></div><div class="toast" id="toast"></div>
 
-<script src="data.js?v=8.8.1"></script>
-<script src="app.js?v=8.8.1"></script>
+<script src="data.js?v=8.9"></script>
+<script src="app.js?v=8.9"></script>
 <script>if("serviceWorker" in navigator && location.protocol!=="file:") navigator.serviceWorker.register("./sw.js").catch(console.warn);</script>
 </body>
 </html>

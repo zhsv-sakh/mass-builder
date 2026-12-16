@@ -11,7 +11,7 @@ const LS_LAST_BACKUP = 'massBuilderV6_lastBackup';
 const LS_AUTO = 'massBuilderV6_autobackup';
 const LS_BEFORE_IMPORT = 'massBuilderV6_before_import';
 const ONBOARD_KEY = 'massBuilderV7_onboarded';
-const STATE_VERSION = '8.8.1';
+const STATE_VERSION = '8.9';
 
 const LS_SYNC = 'massBuilderV6_sync';
 const LS_CLIENTS = 'massBuilderV6_clients';
@@ -267,7 +267,8 @@ async function syncNow(silent){
   try{
     const cur = await ghGetFile(cfg);
     const payload=JSON.stringify(state);
-    if(cur.sha && cur.sha!==cfg.lastSha && cur.content!==payload) throw new Error('Конфликт синхронизации: удалённый дневник отличается. Сначала сохраните обе копии.');
+    if(cur.sha && cur.sha!==cfg.lastSha && cur.content!==payload){try{localStorage.setItem('massBuilder89_conflict',JSON.stringify({owner:cfg.owner,repo:cfg.repo,file:cfg.file,sha:cur.sha,content:cur.content}));}catch{}throw new Error('Конфликт синхронизации: удалённый дневник отличается. Скачайте обе копии в настройках.');}
+    const nowCfg=getSyncCfg();if(['owner','repo','file','token'].some(k=>nowCfg[k]!==cfg[k])||isReadOnly())throw new Error('Настройки изменились, повторите синхронизацию');
     const newSha = cur.content===payload?cur.sha:await ghPutFile(cfg,payload,cur.sha);
     cfg.lastSha = newSha;
     cfg.lastSync = new Date().toISOString();
@@ -530,7 +531,7 @@ function targets(date){
   const S = getActiveState();
   const goal = S.profile.goal || 'gain';
   const g = GOALS[goal] || GOALS.gain;
-  if(goal === "gain") return nutritionTargets(S);
+  if(goal === "gain") {const history=(S.normHistory89||[]).filter(x=>x.date<=(date||currentKey())).sort((a,b)=>a.date.localeCompare(b.date));return history.length?nutritionTargets({profile:{nutrition:history.at(-1).norm}}):nutritionTargets(S);}
   const mode = getMode(date || currentKey());
   const train = mode==='train';
   return {
@@ -546,9 +547,9 @@ function goalColor(v, max){
   const p = pct(v, max);
   // опорные точки: [процент, R, G, B]
   const stops = [
-    [  0, 255,  69,  58], // красный
-    [ 50, 255, 138,  61], // оранжевый
-    [ 75, 255, 204,   0], // жёлтый
+    [  0, 239,  48,  62], // красный
+    [ 60, 242,  65,  70], // оранжевый
+    [ 80, 246, 145,  52], // жёлтый
     [ 90, 143, 227, 107], // салатовый
     [100,  53, 199,  89]  // зелёный
   ];
@@ -614,7 +615,7 @@ function gainStats(){
 }
 
 function applyTheme(){ document.documentElement.setAttribute('data-theme', state.profile.theme || 'dark'); }
-function allFoods(){ return BASE_FOODS.concat(state.customFoods||[]).filter(f=>!foodInvalid(f)); }
+function allFoods(){ const seen=new Set();return BASE_FOODS.concat(state.customFoods||[]).filter(f=>!foodInvalid(f)).filter(f=>{const key=foodKey89(f);if(seen.has(key))return false;seen.add(key);return true;}); }
 
 /* ============================================================
    DAY STRIP
@@ -860,12 +861,12 @@ function renderVitamins(){
   const v = getVitamins(date);
   const mode = getMode(date);
   const wrap = document.getElementById('vitsWrap');
-  wrap.innerHTML = VITAMINS.map(vt=>{
+  wrap.innerHTML = vitamins89(getActiveState()).map(vt=>{
     const hide = vt.creatine && mode!=='train';
     return `<div class="vit ${v[vt.id]?'done':''} ${vt.creatine?'creatine':''} ${hide?'hide':''}" data-vit="${vt.id}">
       <div class="chk">✓</div>
-      <span>${vt.n}</span>
-      <span class="tag">${vt.tag}</span>
+      <span>${safeText(vt.n)}</span>
+      <span class="tag">${safeText(vt.tag)}</span>
     </div>`;
   }).join('');
   wrap.querySelectorAll('.vit').forEach(el=>{
@@ -914,7 +915,7 @@ function renderFoodList(q){
   list.innerHTML = arr.map((f,i)=>`
     <div class="foodrow" data-idx="${i}">
       <div class="nm">${safeText(f.name)}</div><button data-star="${i}" class="food-star" aria-label="Избранное">${(state.favoriteFoods||[]).includes(f.name)?'★':'☆'}</button>
-      <div class="kbju">${f.kcal} ккал / 100 г<br>порция ≈ ${f.defaultPortion||100} г</div>
+      <div class="kbju">${f.kcal} ккал / 100 г<br>Б ${f.protein} · Ж ${f.fat} · У ${f.carbs}<br>порция ≈ ${f.defaultPortion||100} г</div>
     </div>`).join('');
   list.querySelectorAll('[data-star]').forEach(b=>b.onclick=e=>{e.stopPropagation();const n=arr[+b.dataset.star].name;state.favoriteFoods??=[];state.favoriteFoods=state.favoriteFoods.includes(n)?state.favoriteFoods.filter(x=>x!==n):[...state.favoriteFoods,n];saveStateImmediate();renderFoodList(q);});
   list.querySelectorAll('.foodrow').forEach(el=>{
@@ -1030,7 +1031,7 @@ function drawValueLabels(ctx, series, xAt, yAt, isPoints, pad, w, total){
     ctx.textBaseline = 'bottom';
     series.forEach((v, i)=>{
       if(i % step !== 0 && i !== series.length - 1) return;
-      if(v === 0) return;
+      if(v === null || v === 0) return;
       const x = xAt(i);
       const y = yAt(v);
       if(y - 4 < pad.t) return;                        // не вылезаем сверху
@@ -1064,7 +1065,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
       if(v > mx) mx = v;
       if(v < mn) mn = v;
     });
-    const pts = ser.length && typeof ser[0] === 'object';
+    const pts = ser.some(v=>v!==null && typeof v === 'object');
     if(!ser.length || mx === 0){ mx = 1; mn = 0; }
     if(mn === Infinity) mn = 0;
 
@@ -1114,7 +1115,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
     while(tk < 3 && st > 0.001){ st = st / 2; tk = Math.round(span / st); }
     axis1 = { yMin: axisOverride.yMin, yMax: axisOverride.yMax, step: st, ticks: tk };
   } else {
-    axis1 = computeAxis(series);
+    axis1 = computeAxis(refLine?.series ? series.concat(refLine.series) : series);
   }
 
   const yMin = axis1.yMin, yMax = axis1.yMax;
@@ -1129,7 +1130,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
     yAt2 = v => pad.t + ch * (1 - (v - axis2.yMin) / (axis2.yMax - axis2.yMin));
   }
 
-  const isPoints = series.length && typeof series[0] === 'object';
+  const isPoints = series.some(v=>v!==null && typeof v === 'object');
   const decimals = isPoints ? 1 : (Math.abs(axis1.step - Math.round(axis1.step)) < 0.0001 ? 0 : 1);
 
   ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--line').trim();
@@ -1170,7 +1171,9 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
     ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
   }
 
-  if(refLine && refLine.value > 0){
+  if(refLine?.series?.length){
+    ctx.save();ctx.strokeStyle=refLine.color||'#35c759';ctx.lineWidth=1.5;ctx.setLineDash([6,4]);ctx.beginPath();refLine.series.forEach((v,i)=>{if(i===0)ctx.moveTo(xAt(i),yAt(v));else{ctx.lineTo(xAt(i),yAt(refLine.series[i-1]));ctx.lineTo(xAt(i),yAt(v));}});ctx.stroke();ctx.restore();
+  } else if(refLine && refLine.value > 0){
     const useAxis2 = (refLine.axis === 'second' && yAt2);
     const yRef = useAxis2 ? yAt2(refLine.value) : yAt(refLine.value);
 
@@ -1281,6 +1284,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
     if(pointColors && pointColors.length === series.length){
       ctx.lineWidth = 2;
       for(let i=1;i<series.length;i++){
+        if(series[i-1]===null || series[i]===null) continue;
         const x1 = xAt(i-1), y1 = yAt(series[i-1]);
         const x2 = xAt(i),   y2 = yAt(series[i]);
         const c1 = pointColors[i-1] || color;
@@ -1297,6 +1301,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
       }
       const r = total > 60 ? 1.5 : 2.5;
       series.forEach((v, i)=>{
+        if(v===null)return;
         const x = xAt(i), y = yAt(v);
         ctx.fillStyle = pointColors[i] || color;
         ctx.beginPath();
@@ -1310,6 +1315,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
       ctx.lineWidth = 2;
       ctx.beginPath();
       series.forEach((v, i)=>{
+        if(v===null)return;
         const x = xAt(i), y = yAt(v);
         if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       });
@@ -1318,6 +1324,7 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
       ctx.fillStyle = color;
       const r = total > 60 ? 1.5 : 2.5;
       series.forEach((v, i)=>{
+        if(v===null)return;
         const x = xAt(i), y = yAt(v);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI*2);
@@ -1374,10 +1381,10 @@ function drawLine(canvas, series, color, labels, selectedIdx, second, refLine, p
   ctx.font = '9.5px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  const stepX = Math.max(1, Math.floor(total / (narrow ? 4 : 6)));
+  const stepX = Math.max(1, Math.ceil((total-1) / Math.max(1,Math.floor(cw/55))));
   labels.forEach((l, i)=>{
-    if(i % stepX !== 0 && i !== total-1) return;
-    ctx.fillText(l, xAt(i), h - 7);
+    if(i !== total-1 && (i % stepX !== 0 || (total-1-i)*cw/Math.max(1,total-1)<42)) return;
+    ctx.fillText(l, Math.min(w-22,Math.max(22,xAt(i))), h - 7);
   });
 }
 
@@ -1466,9 +1473,9 @@ function renderProgress(){
     const d = parseKey(k);
     return d.getDate() + '.' + pad2(d.getMonth()+1);
   });
-  const kcals = days.map(k=> sumDay(k).k);
-  const proteins = days.map(k=> sumDay(k).p);
-  const carbs = days.map(k=> sumDay(k).c);
+  const kcals = days.map(k=> hasFood89(k)?sumDay(k).k:null);
+  const proteins = days.map(k=> hasFood89(k)?sumDay(k).p:null);
+  const carbs = days.map(k=> hasFood89(k)?sumDay(k).c:null);
 
   const wPoints = [];
   let selIdx = -1;
@@ -1562,7 +1569,7 @@ function renderProgress(){
     labels,
     selIdx,
     null,
-    { value: targets(cur).p, color: '#35c759', label: 'норма выбранного дня ' + targets(cur).p + ' г' },
+    { series: days.map(d=>targets(d).p), value: targets(cur).p, color: '#35c759', label: 'ориентир выбранного дня ' + targets(cur).p + ' г' },
     proteinsColors
   );
 
@@ -1577,7 +1584,7 @@ function renderProgress(){
     labels,
     selIdx,
     null,
-    { value: targets(cur).c, color: '#35c759', label: 'норма выбранного дня ' + targets(cur).c + ' г' },
+    { series: days.map(d=>targets(d).c), value: targets(cur).c, color: '#35c759', label: 'ориентир выбранного дня ' + targets(cur).c + ' г' },
     carbsColors
   );
 
@@ -1590,12 +1597,13 @@ function renderProgress(){
     labels,
     selIdx,
     null,
-    { value: targets(cur).k, color: '#35c759', label: 'норма выбранного дня ' + targets(cur).k + ' ккал' },
+    { series: days.map(d=>targets(d).k), value: targets(cur).k, color: '#35c759', label: 'ориентир выбранного дня ' + targets(cur).k + ' ккал' },
     kcalsColors
   );
 
   renderTrainings();
-  renderNutritionProgress();renderForecast85();
+  const chartNote=document.getElementById('chartNote89')||document.createElement('p');chartNote.id='chartNote89';chartNote.className='mb-muted';chartNote.textContent='Пунктир — дневная норма. До первой сохранённой корректировки используется прежняя оценочная норма. Разрыв линии — нет записей.';document.getElementById('chartKcal').after(chartNote);
+  renderNutritionProgress();renderForecast85();renderInsights89();
 }
 
 /* ============================================================
@@ -1626,10 +1634,9 @@ function renderTrainings(){
 
   days.forEach(key => {
     const mode = S.modes[key];
-    const hasData = dayHasData(key);
     if(mode === 'train') train++;
     else if(mode === 'rest') rest++;
-    else if(hasData) rest++;
+    
     else empty++;
   });
 
@@ -1725,6 +1732,7 @@ function renderCalendar(){
    RENDER ALL
    ============================================================ */
 function renderAll(){
+  freqCounts89=null;
   renderDayStrip();
   renderMode();
   renderBars();
@@ -1740,6 +1748,8 @@ function renderAll(){
     renderProgress();     // внутри уже вызывает renderTrainings
   }
   if(document.getElementById('tabBody').classList.contains('on')) renderBodyProgress();
+  if(document.getElementById('tabStrength').classList.contains('on')) renderStrength89();
+  renderFinish89();
 }
 function renderHeader(){
   const S = getActiveState();
@@ -1901,7 +1911,7 @@ function importBackup(file){
         'Все текущие данные будут ЗАМЕНЕНЫ. Продолжить?'
       );
       if(!ok) return;
-      try{ localStorage.setItem(LS_BEFORE_IMPORT, JSON.stringify(state)); }catch(e){}
+      try{ localStorage.setItem(LS_BEFORE_IMPORT, JSON.stringify(state)); }catch(e){toast("Не удалось создать резервную копию. Сначала экспортируй дневник.");return;}
       state = Object.assign({
         _v: STATE_VERSION,
         meals:{}, extras:{}, water:{}, vitamins:{}, weights:{}, modes:{},
@@ -1947,7 +1957,7 @@ function autoRestore(){
       'Все текущие данные будут ЗАМЕНЕНЫ. Продолжить?'
     );
     if(!ok) return;
-    try{ localStorage.setItem(LS_BEFORE_IMPORT, JSON.stringify(state)); }catch(e){}
+    try{ localStorage.setItem(LS_BEFORE_IMPORT, JSON.stringify(state)); }catch(e){toast("Не удалось создать резервную копию. Сначала экспортируй дневник.");return;}
     state = Object.assign({}, auto.state, {_v: STATE_VERSION});
    state.profile = Object.assign({name:'Виталик',height:180,target:75,weight:67.5,startWeight:67.5,goal:'gain',theme:'dark',shift:0}, auto.state.profile||{});
     saveStateImmediate();
@@ -1965,7 +1975,7 @@ function autoRestore(){
    ============================================================ */
 function renderFoodAudit(){const S=getActiveState(),ro=isReadOnly(),el=document.getElementById(ro?'foodAuditClient':'foodAuditSelf');if(!el)return;el.innerHTML='';const invalid=(S.customFoods||[]).filter(foodInvalid);if(!invalid.length){el.innerHTML='<details class="chartcard"><summary>Проверка продуктов · ошибок нет</summary><p class="mb-muted">Проверены пользовательские продукты.</p></details>';return;}if(invalid.length){const box=document.createElement('div');box.className='chartcard';box.innerHTML='<h3>⚠️ Проверка продуктов</h3><p class="mb-muted">Ошибочные продукты исключены из выбора. История не изменена. Введи данные с этикетки на 100 г.</p>'+invalid.map((f,i)=>`<details><summary>${safeText(f.name)}</summary><div class="mb-fields">${[['kcal','Ккал'],['protein','Белки'],['fat','Жиры'],['carbs','Углеводы']].map(([k,n])=>`<label>${n}<input type="number" step="0.1" data-fix="${i}-${k}" value="${Number(f[k])||0}" ${ro?'disabled':''}></label>`).join('')}</div><button class="mb-btn" data-fixsave="${i}" ${ro?'disabled':''}>Исправить продукт</button></details>`).join('');el.append(box);box.querySelectorAll('[data-fixsave]').forEach(b=>b.onclick=()=>{if(ro)return;const i=+b.dataset.fixsave,f=invalid[i],n=Object.fromEntries(['kcal','protein','fat','carbs'].map(k=>[k,+box.querySelector(`[data-fix="${i}-${k}"]`).value]));if(!validateFood(n,100))return;Object.assign(f,n);saveStateImmediate();renderAll();renderFoodAudit();});}}
 function openMenu(){
-  renderFoodAudit();
+  renderFoodAudit();settings89();historicalAudit89();
   const inClient = isReadOnly();
   if(!inClient) renderMealSettings88();
 
@@ -2077,10 +2087,11 @@ function bindBaseEvents(){
       document.querySelectorAll('.tabbar button').forEach(x=>x.classList.remove('on'));
       document.querySelectorAll('.tabpage').forEach(x=>x.classList.remove('on'));
       b.classList.add('on');
-      document.getElementById({today:'tabToday',progress:'tabProgress',body:'tabBody'}[tab]).classList.add('on');
+      document.getElementById({today:'tabToday',progress:'tabProgress',body:'tabBody',strength:'tabStrength'}[tab]).classList.add('on');
       window.scrollTo(0, 0);
       if(tab==='progress') renderProgress();
       if(tab==='body') renderBodyProgress();
+      if(tab==='strength') renderStrength89();
     };
   });
 
@@ -2093,6 +2104,7 @@ function bindBaseEvents(){
   };
   document.getElementById('cfAdd').onclick = ()=>{
     const name = document.getElementById('cfName').value.trim();
+    if(['cfKcal','cfProtein','cfFat','cfCarbs'].some(id=>!document.getElementById(id).value.trim())){toast('Заполни все поля КБЖУ, включая нули');return;}
     const kcal = +document.getElementById('cfKcal').value||0;
     const protein = +document.getElementById('cfProtein').value||0;
     const fat = +document.getElementById('cfFat').value||0;
@@ -2102,6 +2114,7 @@ function bindBaseEvents(){
     if(portion<1||portion>5000){toast("Проверь порцию");return;}
     if(isReadOnly() || !validateFood({kcal,protein,fat,carbs},100)) return;
     const save = document.getElementById('cfSave').checked;
+    if(save && allFoods().some(f=>foodKey89(f)===foodKey89({name,kcal,protein,fat,carbs}))){toast('Такой продукт уже есть');return;}
     if(save){ state.customFoods.push({name,kcal,protein,fat,carbs,defaultPortion:portion}); saveState(); }
     closeFoodModal();
     openPortion({name,kcal,protein,fat,carbs,defaultPortion:portion});
@@ -2472,15 +2485,15 @@ function bindMealEvents(){
 /* ============================================================
    INIT
    ============================================================ */
-function foodInvalid(f){return [f.kcal,f.protein,f.fat,f.carbs].some(x=>x===null||x===undefined||String(x).trim()===''||!Number.isFinite(+x)||+x<0)||(+f.protein + +f.fat + +f.carbs)>100.1;}
+function foodInvalid(f){return [f.kcal,f.protein,f.fat,f.carbs].some(x=>x===null||x===undefined||String(x).trim()===''||!Number.isFinite(+x)||+x<0)||(+f.protein + +f.fat + +f.carbs)>100.1||+f.kcal>900;}
 function safeText(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function nutritionTargets(S){const n=S.profile.nutrition||{};const k=+n.k||3000,p=+n.p||150,f=+n.f||90;return {k,p,f,c:Math.max(0,Math.round((k-4*p-9*f)/4)),w:+n.w||2500};}
-function validateFood(f,portion){const a=[f.kcal,f.protein,f.fat,f.carbs];if(a.some(x=>!Number.isFinite(x)||x<0)||(portion&&f.protein+f.fat+f.carbs>portion+0.1)){toast('Проверь БЖУ: масса компонентов превышает порцию или число неверно');return false;}const calc=4*f.protein+9*f.fat+4*f.carbs;return Math.abs(calc-f.kcal)<=Math.max(35*(portion||100)/100,f.kcal*.25)||confirm('Калорийность заметно отличается от БЖУ. Сверь этикетку. Сохранить?');}
+function validateFood(f,portion){const a=[f.kcal,f.protein,f.fat,f.carbs];if(a.some(x=>!Number.isFinite(x)||x<0)||(portion&&f.kcal>9*portion+1)||(portion&&f.protein+f.fat+f.carbs>portion+0.1)){toast('Проверь БЖУ: масса компонентов превышает порцию или число неверно');return false;}const calc=4*f.protein+9*f.fat+4*f.carbs;return Math.abs(calc-f.kcal)<=Math.max(35*(portion||100)/100,f.kcal*.25)||confirm('Калорийность заметно отличается от БЖУ. Сверь этикетку. Сохранить?');}
 function invalidateComplete(){if(!isReadOnly()&&state.completeDays) delete state.completeDays[currentKey()];}
 function completeSignature(d){const t=sumDay(d);return [t.k,t.p,t.f,t.c].join('|');}
 function isComplete(d){return getActiveState().completeDays?.[d]===completeSignature(d);}
-function foodSuggestions(t,goal){let dk=goal.k-t.k,dp=goal.p-t.p,df=goal.f-t.f,dc=goal.c-t.c;if(dk<100)return [];const pool=allFoods().filter(f=>/Рис \(варёный\)|Овсянка \(сухая\)|Творог 5%|Банан|Гречка \(варёная\)|Куриная грудка|Хлеб ржаной|Молоко/.test(f.name));return pool.map(f=>{let grams=Math.min(f.defaultPortion||100,Math.floor(dk/f.kcal*100/10)*10);let q=grams/100;return {f,grams,k:f.kcal*q,p:f.protein*q,fat:f.fat*q,c:f.carbs*q,score:Math.min(Math.max(dp,0),f.protein*q)*2+Math.min(Math.max(dc,0),f.carbs*q)-Math.max(0,f.fat*q-Math.max(df,0))*3};}).filter(x=>x.grams>=20&&x.k>=50).sort((a,b)=>b.score-a.score).slice(0,3);}
-function renderNutrition(){const el=document.getElementById('nutritionAdvice');if(!el)return;const d=currentKey(),t=sumDay(d),g=targets(d),done=isComplete(d),ro=isReadOnly();const suggestions=d===todayKey()&&!done?foodSuggestions(t,g):[];el.innerHTML=`<h3>🍽️ Помощник питания</h3><div class="mb-muted">${done?'Рацион отмечен полным':'Данные предварительные: учитывается только записанная еда'}</div><label class="mb-check"><input type="checkbox" id="mbComplete" ${done?'checked':''} ${ro||d>todayKey()?'disabled':''}> Вся еда за день внесена</label><div class="mb-summary">${t.k>g.k?`Записано на ${fmt(t.k-g.k)} ккал выше ориентира. Не компенсируй пропуском еды.`:`До ориентира: ${fmt(g.k-t.k)} ккал`} · Б ${fmt(Math.max(0,g.p-t.p))} г · У ${fmt(Math.max(0,g.c-t.c))} г</div>${t.f>g.f?' <p class="mb-muted">Жиры выше ориентира. Для следующего приёма можно выбрать менее жирное блюдо.</p>':''}${suggestions.length?'<div class="mb-muted">Один вариант на сегодня. Если уже ел — сначала внеси запись.</div>'+suggestions.slice(0,1).map(x=>`<div class="mb-line"><span>${safeText(x.f.name)} · ${x.grams} г<small>Б ${fmt(x.p)} · Ж ${fmt(x.fat)} · У ${fmt(x.c)}</small></span><b>${fmt(x.k)} ккал</b></div>`).join(''):''}`;el.querySelector('#mbComplete').onchange=e=>{if(ro)return;state.completeDays??={};if(e.target.checked&&t.k>0)state.completeDays[d]=completeSignature(d);else delete state.completeDays[d];saveState();renderNutrition();};}
+function foodSuggestions(t,goal){let dk=goal.k-t.k,dp=goal.p-t.p,df=goal.f-t.f,dc=goal.c-t.c;if(dk<100)return [];const pool=allFoods().filter(f=>f.kcal>0&&(foodRank(f.name)>0||/Рис \(варёный\)|Овсянка \(сухая\)|Творог 5%|Банан|Гречка \(варёная\)|Куриная грудка|Хлеб ржаной|Молоко/.test(f.name)));return pool.map(f=>{let grams=Math.min(f.defaultPortion||100,Math.floor(dk/f.kcal*100/10)*10);let q=grams/100;return {f,grams,k:f.kcal*q,p:f.protein*q,fat:f.fat*q,c:f.carbs*q,score:Math.min(Math.max(dp,0),f.protein*q)*2+Math.min(Math.max(dc,0),f.carbs*q)-Math.max(0,f.fat*q-Math.max(df,0))*3};}).filter(x=>x.grams>=20&&x.k>=50).sort((a,b)=>b.score-a.score).slice(0,3);}
+function renderNutrition(){const el=document.getElementById('nutritionAdvice');if(!el)return;const d=currentKey(),t=sumDay(d),g=targets(d),done=isComplete(d),ro=isReadOnly();const suggestions=d===todayKey()&&!done?foodSuggestions(t,g):[];el.innerHTML=`<h3>🍽️ Помощник питания</h3><div class="mb-muted">${done?'Рацион отмечен полным':'Данные предварительные: учитывается только записанная еда'}</div><label class="mb-check"><input type="checkbox" id="mbComplete" ${done?'checked':''} ${ro||d>todayKey()?'disabled':''}> Вся еда за день внесена</label><div class="mb-summary">${t.k>g.k?`Записано на ${fmt(t.k-g.k)} ккал выше ориентира. Не компенсируй пропуском еды.`:`До ориентира: ${fmt(g.k-t.k)} ккал`} · Б ${fmt(Math.max(0,g.p-t.p))} г · У ${fmt(Math.max(0,g.c-t.c))} г</div>${t.f>g.f?' <p class="mb-muted">Жиры выше ориентира. Для следующего приёма можно выбрать менее жирное блюдо.</p>':''}${suggestions.length?'<div class="mb-muted">Варианты на выбор (не суммируются). Если уже ел — сначала внеси запись. Не обязательно добирать норму любой ценой.</div>'+suggestions.slice(0,2).map(x=>`<div class="mb-line"><span>${safeText(x.f.name)} · ${x.grams} г<small>Б ${fmt(x.p)} · Ж ${fmt(x.fat)} · У ${fmt(x.c)}</small></span><b>${fmt(x.k)} ккал</b></div>`).join(''):''}`;el.querySelector('#mbComplete').onchange=e=>{if(ro)return;state.completeDays??={};if(e.target.checked&&t.k>0)state.completeDays[d]=completeSignature(d);else delete state.completeDays[d];saveState();renderNutrition();renderFinish89();};}
 const BODY_FIELDS=[['shoulder','Плечевой обхват'],['chest','Грудь'],['waist','Талия'],['hips','Ягодицы'],['armL','Бицепс левый'],['armR','Бицепс правый'],['foreL','Предплечье левое'],['foreR','Предплечье правое'],['thighL','Бедро левое'],['thighR','Бедро правое'],['calfL','Голень левая'],['calfR','Голень правая']];
 function trendAdvice(S,end){const keys=Object.keys(S.weights||{}).filter(d=>d<=end&&d>=addDays(end,-35)&&Number.isFinite(+S.weights[d])).sort();if(keys.length<4)return {msg:'Нужно минимум четыре еженедельных взвешивания.',delta:0};const span=(parseKey(keys.at(-1))-parseKey(keys[0]))/86400000;if(span<21||keys.at(-1)<addDays(end,-10))return {msg:'Нужны свежие записи за 3–5 недель.',delta:0};const rate=(S.weights[keys.at(-1)]-S.weights[keys[0]])*28/span;const days=Array.from({length:28},(_,i)=>addDays(end,-i)).filter(isComplete);let msg=`Темп за 4 недели (оценка): ${rate.toFixed(2)} кг. Полных дней питания: ${days.length}/28.`;if(days.length){const avg=days.reduce((a,d)=>a+sumDay(d).k,0)/days.length;msg+=` Среднее по полным дням: ${Math.round(avg)} ккал.`;}if(rate<.5&&days.length>=21&&days.reduce((a,d)=>a+sumDay(d).k,0)/days.length>=nutritionTargets(S).k*.9&&S.profile.goal==='gain')return {msg:msg+' При подтверждённом застое можно добавить 150 ккал.',delta:150};return {msg:msg+(rate>1.6?' Проверь талию и динамику веса; не увеличивай норму автоматически.':days.length<21?' Недостаточно полных записей для изменения нормы.':' Пока сохрани норму.'),delta:0};}
 let bodyMetric='chest';
@@ -2518,9 +2531,9 @@ function renderBodyProgress(){
  el.querySelector('#bodyMetricSelect').onchange=e=>{bodyMetric=e.target.value;redrawBodyChart();};
  el.querySelector('#mbSaveBody').onclick=()=>{if(disabled)return;const obj={...(records[d]||{})};let count=0;for(const i of el.querySelectorAll('[data-body]')){const raw=i.value.trim().replace(',','.');if(!raw)continue;const v=Number(raw);if(!/^\d+(\.\d+)?$/.test(raw)||!Number.isFinite(v)||v<10||v>(['armL','armR','foreL','foreR','calfL','calfR'].includes(i.dataset.body)?100:250)){toast('Проверь обхват в сантиметрах');i.focus();return;}obj[i.dataset.body]=Math.round(v*10)/10;count++;}if(!count){toast('Введи хотя бы один замер');return;}state.bodyMeasures??={};state.bodyMeasures[d]=obj;clearBodyDraft(d);saveStateImmediate();renderBodyProgress();toast('Замеры сохранены');pulse85();};
  el.querySelector('#bodyDeleteOne').onclick=()=>{if(disabled||!records[d]?.[bodyMetric]||!confirm('Удалить выбранный показатель?'))return;delete state.bodyMeasures[d][bodyMetric];if(!Object.keys(state.bodyMeasures[d]).length)delete state.bodyMeasures[d];clearBodyDraft(d);saveStateImmediate();renderBodyProgress();};
- el.querySelector('#bodyDelete').onclick=()=>{if(disabled||!records[d]||!confirm('Удалить все замеры выбранной даты?'))return;delete state.bodyMeasures[d];clearBodyDraft(d);saveStateImmediate();renderBodyProgress();};renderBodyTable(el,records,keys);el.querySelector('.body-chart-detail').ontoggle=()=>redrawBodyChart();redrawBodyChart();renderPhotos();enhanceBody85(el,records,keys);
+ el.querySelector('#bodyDelete').onclick=()=>{if(disabled||!records[d]||!confirm('Удалить все замеры выбранной даты?'))return;delete state.bodyMeasures[d];clearBodyDraft(d);saveStateImmediate();renderBodyProgress();};renderBodyTable(el,records,keys);renderSymmetry89(el,records,keys);el.querySelector('.body-chart-detail').ontoggle=()=>redrawBodyChart();redrawBodyChart();renderPhotos();enhanceBody85(el,records,keys);
 }
-function renderNutritionProgress(){const el=document.getElementById('nutritionProgress');if(!el)return;const S=getActiveState(),d=currentKey(),ro=isReadOnly(),g=nutritionTargets(S),ad=trendAdvice(S,d>todayKey()?todayKey():d);el.innerHTML=`<details class="chartcard"><summary>Нормы и анализ питания</summary><p class="mb-muted">${safeText(ad.msg)}</p>${S.profile.goal==='gain'?`<div class="mb-fields">${[['k','Калории',g.k],['p','Белок, г',g.p],['f','Жиры, г',g.f],['w','Вода, мл (ориентир)',g.w]].map(([k,n,v])=>`<label>${n}<input id="mb-${k}" type="number" value="${v}" ${ro?'disabled':''}></label>`).join('')}</div><p>Углеводы: ${g.c} г (расчёт из калорий)</p><button class="mb-btn" id="mbSaveNorm" ${ro?'disabled':''}>Сохранить нормы</button>${ad.delta&&!ro?'<button class="mb-btn" id="mbIncrease">Предложение: +150 ккал</button>':''}`:'<p>Индивидуальные нормы доступны в режиме набора массы.</p>'}</details>`;const norm=el.querySelector('#mbSaveNorm');if(norm)norm.onclick=()=>{if(ro)return;const n=Object.fromEntries(['k','p','f','w'].map(k=>[k,+el.querySelector('#mb-'+k).value]));if(n.k<1800||n.k>4500||n.p<80||n.p>220||n.f<45||n.f>160||n.w<500||n.w>5000||n.k-4*n.p-9*n.f<400){toast('Проверь значения норм');return;}state.profile.nutrition=n;saveStateImmediate();renderAll();toast('Нормы сохранены');};const inc=el.querySelector('#mbIncrease');if(inc)inc.onclick=()=>{if(ro||g.k+150>4500||!confirm('Увеличить дневной ориентир на 150 ккал?'))return;state.profile.nutrition={...g,k:g.k+150};saveStateImmediate();renderAll();};}
+function renderNutritionProgress(){const el=document.getElementById('nutritionProgress');if(!el)return;const S=getActiveState(),d=currentKey(),ro=isReadOnly(),g=nutritionTargets(S),ad=trendAdvice(S,d>todayKey()?todayKey():d);el.innerHTML=`<details class="chartcard"><summary>Нормы и анализ питания</summary><p class="mb-muted">${safeText(ad.msg)}</p>${S.profile.goal==='gain'?`<div class="mb-fields">${[['k','Калории',g.k],['p','Белок, г',g.p],['f','Жиры, г',g.f],['w','Вода, мл (ориентир)',g.w]].map(([k,n,v])=>`<label>${n}<input id="mb-${k}" type="number" value="${v}" ${ro?'disabled':''}></label>`).join('')}</div><p>Углеводы: ${g.c} г (расчёт из калорий)</p><button class="mb-btn" id="mbSaveNorm" ${ro?'disabled':''}>Сохранить нормы</button>${ad.delta&&!ro?'<button class="mb-btn" id="mbIncrease">Предложение: +150 ккал</button>':''}`:'<p>Индивидуальные нормы доступны в режиме набора массы.</p>'}</details>`;const norm=el.querySelector('#mbSaveNorm');if(norm)norm.onclick=()=>{if(ro)return;const n=Object.fromEntries(['k','p','f','w'].map(k=>[k,+el.querySelector('#mb-'+k).value]));if(n.k<1800||n.k>4500||n.p<80||n.p>220||n.f<45||n.f>160||n.w<500||n.w>5000||n.k-4*n.p-9*n.f<400){toast('Проверь значения норм');return;}recordNorm89(n);saveStateImmediate();renderAll();toast('Нормы сохранены');};const inc=el.querySelector('#mbIncrease');if(inc)inc.onclick=()=>{if(ro||g.k+150>4500||!confirm('Увеличить дневной ориентир на 150 ккал?'))return;recordNorm89({...g,k:g.k+150});saveStateImmediate();renderAll();};}
 
 function drawWeightTrend(points,labels){document.getElementById('weightTrend84')?.remove();if(points.length<3)return;const c=document.getElementById('chartWeight'),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const n=points.length,mx=points.reduce((a,p)=>a+p.x,0)/n,my=points.reduce((a,p)=>a+p.y,0)/n,den=points.reduce((a,p)=>a+(p.x-mx)**2,0);if(!den)return;const slope=points.reduce((a,p)=>a+(p.x-mx)*(p.y-my),0)/den;const trend=document.getElementById('weightTrend84')||document.createElement('p');trend.id='weightTrend84';trend.className='mb-muted';trend.textContent='Линейный тренд: '+(slope>=0?'+':'')+Math.round(slope*7000)+' г/нед. (оценка)';c.after(trend);}
 function prefGet(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v);}catch{return d;}}
@@ -2529,7 +2542,7 @@ function monthBack(key,n){const d=parseKey(key),day=d.getDate();d.setDate(1);d.s
 function progressLength(end){if(chartScale===0){const S=getActiveState(),keys=[...Object.keys(S.weights||{}),...Object.keys(S.meals||{}),...Object.keys(S.extras||{}),...Object.keys(S.modes||{})].filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k)&&k<=end).sort();return keys.length?Math.min(3660,Math.max(1,Math.round((parseKey(end)-parseKey(keys[0]))/86400000)+1)):1;}const m={30:1,60:2,90:3,120:4,150:5,180:6,270:9,365:12}[chartScale];return m?Math.round((parseKey(end)-parseKey(monthBack(end,m)))/86400000)+1:Math.max(1,chartScale);}
 function clearBodyDraft(d){BODY_FIELDS.forEach(([k])=>{try{localStorage.removeItem('mb84draft:'+d+':'+k);}catch{}});}
 function rememberFood(name,portion){state.recentFoods=[{name,portion},...(state.recentFoods||[]).filter(x=>x.name!==name)].slice(0,20);}
-function foodRank(name){return (state.favoriteFoods||[]).includes(name)?100:Math.max(0,20-(state.recentFoods||[]).findIndex(x=>x.name===name))*((state.recentFoods||[]).some(x=>x.name===name)?1:0);}
+function foodRank(name){return (frequency89()[name]||0)+(state.favoriteFoods||[]).includes(name)*100+Math.max(0,20-(state.recentFoods||[]).findIndex(x=>x.name===name))*((state.recentFoods||[]).some(x=>x.name===name)?1:0);}
 function mealSnapshot(d,id){const m=meals88().find(x=>x.id===id),md=getMealData(d,id),v=m.variants.find(x=>x.id===md._activeVariant);return [...(v?.items||[]).filter(x=>md[md._activeVariant]?.[x.id]).map(x=>({name:x.name||x.n||x.label||'Продукт',kcal:x.k,protein:x.p,fat:x.f,carbs:x.c,portion:null})),...getExtras(d,id).map(x=>({...x}))];}
 function renderQuick(){const el=document.getElementById('quick84');if(!el)return;if(isReadOnly()||currentKey()>todayKey()){el.hidden=true;return;}el.hidden=false;const foods=allFoods().slice().sort((a,b)=>foodRank(b.name)-foodRank(a.name));const list=foods.filter(f=>foodRank(f.name)>0).slice(0,6);el.innerHTML=`<h3>Быстро добавить</h3><select class="body-select" id="quickMeal">${meals88().map(m=>`<option value="${m.id}">${safeText(m.name||m.title||m.id)}</option>`).join('')}</select><div class="quick-grid">${list.map((f,i)=>`<div class="quick-item"><button data-qfood="${i}">${safeText(f.name)} <small>＋</small></button><button data-fast88="${i}" aria-label="Добавить обычную порцию">${portion88(f)} г ＋</button><button data-qfav="${i}" aria-label="Избранное">${(state.favoriteFoods||[]).includes(f.name)?'★':'☆'}</button></div>`).join('')}</div><div class="quick-actions"><button id="quickSearch">Все продукты</button><button id="quickYesterday">Повторить вчера</button><button id="quickSave">Сохранить приём</button></div><div id="quickTemplates">${(state.mealTemplates||[]).map((x,i)=>`<div class="mb-line"><button data-template="${i}">${safeText(x.name)} ＋</button><button data-remove-template="${i}" aria-label="Удалить шаблон">×</button></div>`).join('')}</div>`;const sel=el.querySelector('#quickMeal');sel.value=prefGet('mb84meal',meals88()[0].id);if(!sel.value)sel.selectedIndex=0;sel.onchange=()=>prefSet('mb84meal',sel.value);const append=items=>{if(!items.length){toast('Нет записанных продуктов');return;}const d=currentKey(),id=sel.value;state.extras[d]??={};state.extras[d][id]??=[];state.extras[d][id].push(...items.map(x=>({...x})));invalidateComplete();saveStateImmediate();renderAll();toast('Приём добавлен');};el.querySelectorAll('[data-qfood]').forEach(b=>b.onclick=()=>{currentMealId=sel.value;openPortion(list[+b.dataset.qfood]);});el.querySelectorAll('[data-fast88]').forEach(b=>b.onclick=()=>{const f=list[+b.dataset.fast88],p=portion88(f),q=p/100;addExtra(sel.value,f.name,f.kcal*q,f.protein*q,f.fat*q,f.carbs*q,p);toast('Добавлено: '+f.name+' · '+p+' г');});el.querySelectorAll('[data-qfav]').forEach(b=>b.onclick=()=>{const n=list[+b.dataset.qfav].name;state.favoriteFoods??=[];state.favoriteFoods=state.favoriteFoods.includes(n)?state.favoriteFoods.filter(x=>x!==n):[...state.favoriteFoods,n];saveStateImmediate();renderQuick();});el.querySelector('#quickSearch').onclick=()=>openFoodModal(sel.value);el.querySelector('#quickYesterday').onclick=()=>{const items=mealSnapshot(addDays(currentKey(),-1),sel.value);if(items.length&&confirm('Добавить вчерашний приём к текущим записям?'))append(items);else if(!items.length)toast('Вчера нет записей');};el.querySelector('#quickSave').onclick=()=>{const items=mealSnapshot(currentKey(),sel.value);if(!items.length){toast('Сначала запиши еду');return;}const name=prompt('Название приёма пищи');if(!name?.trim())return;state.mealTemplates??=[];state.mealTemplates.push({name:name.trim().slice(0,80),items});saveStateImmediate();renderQuick();};el.querySelectorAll('[data-template]').forEach(b=>b.onclick=()=>{if(confirm('Добавить сохранённый приём?'))append(state.mealTemplates[+b.dataset.template].items);});el.querySelectorAll('[data-remove-template]').forEach(b=>b.onclick=()=>{if(confirm('Удалить шаблон?')){state.mealTemplates.splice(+b.dataset.removeTemplate,1);saveStateImmediate();renderQuick();}});}
 function renderProgressSummary(days){const el=document.getElementById('progressSummary'),S=getActiveState(),keys=Object.keys(S.weights||{}).filter(k=>k>=days[0]&&k<=days.at(-1)).sort(),span=keys.length>1?(parseKey(keys.at(-1))-parseKey(keys[0]))/86400000:0,delta=span?S.weights[keys.at(-1)]-S.weights[keys[0]]:null,rate=span?delta*7/span:null,full=days.filter(isComplete),avg=full.length?Math.round(full.reduce((a,k)=>a+sumDay(k).k,0)/full.length):null;el.innerHTML=`<div class="chartcard"><h3>Итоги периода</h3><div class="gain-row"><div class="gain-cell"><div class="gv">${delta===null?'—':(delta>0?'+':'')+delta.toFixed(1)}</div><div class="gl">кг за период</div></div><div class="gain-cell"><div class="gv">${rate===null?'—':Math.round(rate*1000)}</div><div class="gl">г / неделю</div></div><div class="gain-cell"><div class="gv">${avg??'—'}</div><div class="gl">ккал / день</div></div></div><p class="mb-muted">Полных дней: ${full.length}/${days.length}. ${span<21?'Для оценки темпа нужны записи минимум за 3 недели.':rate>0.005*S.weights[keys.at(-1)]?'Темп высокий: проверь динамику талии.':rate<0.0025*S.weights[keys.at(-1)]?'Темп ниже ориентира; проверь полноту питания.':'Темп в пределах ориентира.'}</p></div>`;}
@@ -2568,6 +2581,31 @@ document.getElementById('undoClose88').onclick=()=>{undo88=null;document.getElem
 document.getElementById('recipeOpen88').onclick=openRecipe88;
 document.getElementById('recipeClose88').onclick=()=>document.getElementById('recipe88').classList.remove('on');
 
+// 8.9: additive data model; legacy records remain untouched.
+function hasFood89(d){const t=sumDay(d);return t.k>0||t.p>0||t.f>0||t.c>0;}
+function foodKey89(f){return [String(f.name).trim().toLowerCase().replace(/\s+/g,' '),...['kcal','protein','fat','carbs'].map(k=>Number(f[k]))].join('|');}
+let freqState89=null,freqCounts89=null;
+function frequency89(){if(freqState89===state&&freqCounts89)return freqCounts89;const counts=Object.create(null);for(const day of Object.values(state.extras||{}))for(const list of Object.values(day))for(const x of list||[])counts[x.name]=(counts[x.name]||0)+1;freqState89=state;freqCounts89=counts;return counts;}
+function recordNorm89(n){state.normHistory89??=[];const d=todayKey();if(!state.normHistory89.length){state.normHistory89.push({date:'0000-01-01',norm:nutritionTargets(state),estimated:true});}state.normHistory89=state.normHistory89.filter(x=>x.date!==d);state.normHistory89.push({date:d,norm:{...n}});state.profile.nutrition=n;}
+function renderFinish89(){const e=document.getElementById('finish89'),d=currentKey();if(!e)return;const done=isComplete(d);e.innerHTML=`<button class="mb-btn" ${isReadOnly()||d>todayKey()?'disabled':''}>${done?'✓ День завершён · открыть снова':'На сегодня всё · завершить день'}</button>`;e.querySelector('button').onclick=()=>{if(isReadOnly())return;state.completeDays??={};if(done)delete state.completeDays[d];else if(hasFood89(d)&&confirm('Все продукты за день внесены?'))state.completeDays[d]=completeSignature(d);else return;saveStateImmediate();renderAll();};}
+function renderInsights89(){const e=document.getElementById('insights89'),S=getActiveState(),end=currentKey()>todayKey()?todayKey():currentKey(),ds=Object.keys(S.weights||{}).filter(d=>d<=end&&+S.weights[d]>0).sort(),start=+(S.profile.startWeight||S.weights[ds[0]]),cur=+S.weights[ds.at(-1)],goal=+S.profile.target,days=Array.from({length:28},(_,i)=>addDays(end,i-27)),logged=days.filter(hasFood89),complete=days.filter(isComplete),recent=ds.filter(d=>d>=addDays(end,-6));let milestones='';if(goal>start&&cur>0)milestones=Array.from({length:5},(_,i)=>{const v=start+(goal-start)*i/4;return `<span style="color:${cur>=v?'var(--good)':'var(--muted)'}">${cur>=v?'✓':'○'} ${v.toFixed(1)}</span>`;}).join('');const b=S.bodyMeasures||{},bd=Object.keys(b).filter(d=>d<=end).sort();const changes=BODY_FIELDS.map(([k,n])=>{const dates=bd.filter(d=>Number(b[d][k])>0);if(dates.length<2)return '';const a=+b[dates[0]][k],z=+b[dates.at(-1)][k];return `<div class="mb-line"><span>${n}</span><b>${a} → ${z} см</b></div>`;}).join('');const train=Object.keys(S.modes||{}).filter(d=>d<=end&&S.modes[d]==='train').length; e.innerHTML=`<div class="chartcard"><h3>Мои результаты</h3>${Number.isFinite(cur)&&Number.isFinite(start)?`<div class="mb-line"><span>Вес: ${start} → ${cur} кг</span><b>${(cur-start).toFixed(1)} кг</b></div>`:'<p class="mb-muted">Внеси первое взвешивание.</p>'}<div class="milestone89">${milestones}</div>${recent.length?`<p class="mb-muted">Среднее за 7 дней: ${(recent.reduce((a,d)=>a+Number(S.weights[d]),0)/recent.length).toFixed(2)} кг · ${recent.length} записей</p>`:''}<details><summary>Обхваты: было — стало</summary>${changes||'<p class="mb-muted">Для сравнения нужны повторные замеры.</p>'}</details><details><summary>Личные достижения</summary><p>${cur-start>=1?'✓':'○'} Первый килограмм · ${cur-start>=3?'✓':'○'} Три килограмма</p><p>${train>=50?'✓':'○'} 50 тренировок (${train}/50)</p></details></div><div class="chartcard"><h3>Анализ прогресса</h3><p class="mb-muted">${safeText(trendAdvice(S,end).msg)}</p><p>Питание: ${logged.length}/28 дней с записями · ${complete.length} подтверждено.</p>${complete.length?'':'<p class="mb-muted">Нельзя достоверно оценить рацион без подтверждённых полных дней.</p>'}<details><summary>Календарь активности · 28 дней</summary><div class="cal89">${days.map(d=>`<button data-date="${d}" class="${isComplete(d)?'done':hasFood89(d)?'logged':''}" title="${d}">${fmtDateShort(d)}</button>`).join('')}</div><small class="mb-muted">Контур — есть еда; заливка — день завершён.</small></details></div>`;e.querySelectorAll('[data-date]').forEach(x=>x.onclick=()=>{activeDate=x.dataset.date;stripAnchor=activeDate;document.querySelector('[data-tab=today]').click();renderAll();});}
+function renderSymmetry89(el,records,keys){const old=el.querySelector('#sym89');if(old)old.remove();const pairs=[['arm','Бицепс'],['fore','Предплечье'],['thigh','Бедро'],['calf','Голень']];const box=document.createElement('details');box.id='sym89';box.className='chartcard';box.innerHTML='<summary>Симметрия тела</summary>'+pairs.map(([k,n])=>{const d=keys.filter(d=>+records[d][k+'L']>0&&+records[d][k+'R']>0).at(-1);if(!d)return `<div class="mb-line">${n}<span>—</span></div>`;const l=+records[d][k+'L'],r=+records[d][k+'R'];return `<div class="mb-line"><span>${n}<small>${fmtDateShort(d)} · Л ${l} / П ${r}</small></span><b>Δ ${Math.abs(l-r).toFixed(1)} см</b></div>`;}).join('')+'<p class="mb-muted">Учитывай погрешность замеров.</p>';el.querySelector('.body-history-card881').after(box);}
+function vitamins89(S){return [...VITAMINS,...(S.extraVitamins89||[])].filter(v=>!(S.hiddenVitamins89||[]).includes(v.id));}
+function settings89(){const e=document.getElementById('settings89');if(!e)return;const S=getActiveState(),ro=isReadOnly();e.innerHTML=`<details class="chartcard"><summary>Витамины и добавки</summary>${[...VITAMINS,...(S.extraVitamins89||[])].map(v=>`<label class="mb-check"><input type="checkbox" data-vit89="${safeText(v.id)}" ${(S.hiddenVitamins89||[]).includes(v.id)?'':'checked'} ${ro?'disabled':''}>${safeText(v.n)} · ${safeText(v.tag)}</label>`).join('')}<button class="mb-btn" id="vitAdd89" ${ro?'disabled':''}>+ Добавить</button></details><details class="chartcard"><summary>История норм питания</summary>${(S.normHistory89||[]).map(x=>`<div class="mb-line"><span>${x.estimated?'Прежняя норма (дата неизвестна)':safeText(x.date)}</span><b>${x.norm.k} ккал / Б ${x.norm.p}</b></div>`).join('')||'<p class="mb-muted">История начнёт записываться при следующем изменении норм.</p>'}</details><details class="chartcard"><summary>Резервная копия до импорта</summary><button class="mb-btn" id="before89" ${ro?'disabled':''}>Скачать предыдущую копию</button><button class="mb-btn" id="conflict89" ${ro?'disabled':''}>Скачать удалённую копию при конфликте</button></details>`;e.querySelectorAll('[data-vit89]').forEach(x=>x.onchange=()=>{if(ro)return;state.hiddenVitamins89=(state.hiddenVitamins89||[]).filter(v=>v!==x.dataset.vit89);if(!x.checked)state.hiddenVitamins89.push(x.dataset.vit89);saveStateImmediate();renderVitamins();});e.querySelector('#vitAdd89').onclick=()=>{if(ro)return;const n=prompt('Название добавки')?.trim();if(!n)return;const tag=prompt('Время приёма','утро');if(tag===null)return;state.extraVitamins89??=[];state.extraVitamins89.push({id:id89(),n:n.slice(0,80),tag:tag.slice(0,40)});saveStateImmediate();settings89();renderVitamins();};e.querySelector('#conflict89').onclick=()=>{try{const c=JSON.parse(localStorage.getItem('massBuilder89_conflict')||'null');if(!c){toast('Нет сохранённого конфликта');return;}const u=URL.createObjectURL(new Blob([c.content],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='mass-builder-remote-conflict.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch{toast('Не удалось прочитать копию');}};e.querySelector('#before89').onclick=()=>{const raw=localStorage.getItem(LS_BEFORE_IMPORT);if(!raw){toast('Копии пока нет');return;}const url=URL.createObjectURL(new Blob([raw],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='mass-builder-before-import.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};}
+function historicalAudit89(){const S=getActiveState(),ro=isReadOnly(),anchor=document.getElementById(ro?'foodAuditClient':'foodAuditSelf');if(!anchor)return;const old=document.getElementById('historyAudit89');if(old)old.remove();const rows=[];for(const [d,day] of Object.entries(S.extras||{}))for(const [m,list] of Object.entries(day))for(const [i,x] of (list||[]).entries()){const vals=['kcal','protein','fat','carbs'].map(k=>Number(x[k])),mass=Number(x.portion);if(vals.some(v=>!Number.isFinite(v)||v<0)||(mass>0&&(vals[1]+vals[2]+vals[3]>mass+.1||vals[0]>9*mass+1)))rows.push({d,m,i,x});}const box=document.createElement('details');box.id='historyAudit89';box.className='chartcard';box.innerHTML=`<summary>Проверка истории · ${rows.length} ошибок</summary><p class="mb-muted">Физически невозможные значения. История не меняется автоматически.</p>${rows.map((r,j)=>`<div class="mb-line"><span>${safeText(r.x.name)}<small>${r.d} · ${r.x.portion||'—'} г · Б ${r.x.protein} Ж ${r.x.fat} У ${r.x.carbs}</small></span>${ro?'':`<button data-audit89="${j}">Открыть</button>`}</div>`).join('')}`;anchor.after(box);box.querySelectorAll('[data-audit89]').forEach(b=>b.onclick=()=>{if(isReadOnly())return;const r=rows[+b.dataset.audit89];activeDate=r.d;stripAnchor=r.d;closeMenu();document.querySelector('[data-tab=today]').click();renderAll();openEditExtra(r.m,r.i);});}
+function id89(){return 'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);}
+function exercises89(S){return [{id:'bench',name:'Жим штанги лёжа',group:'Грудь'},{id:'squat',name:'Приседания',group:'Ноги'},{id:'deadlift',name:'Становая тяга',group:'Спина'},{id:'pull',name:'Тяга верхнего блока',group:'Спина'},{id:'press',name:'Жим гантелей',group:'Плечи'},{id:'curl',name:'Сгибание рук',group:'Руки'},{id:'legpress',name:'Жим ногами',group:'Ноги'},{id:'row',name:'Горизонтальная тяга',group:'Спина'},...(S.exercises89||[])];}
+function workoutHistory89(S,id){return Object.entries(S.workouts89||{}).sort(([a],[b])=>a.localeCompare(b)).flatMap(([date,w])=>(w.exercises||[]).filter(e=>e.id===id).flatMap(e=>(e.sets||[]).map(s=>({...s,date}))));}
+let restTimer89=null,restUntil89=0;
+function renderStrength89(){const el=document.getElementById('strength89'),S=getActiveState(),d=currentKey(),ro=isReadOnly()||d>todayKey(),library=exercises89(S),w=S.workouts89?.[d]||{exercises:[]};const name=id=>library.find(e=>e.id===id)?.name||id;el.innerHTML=`<div class="chartcard str89"><h3>Силовые</h3><div class="mb-line"><button id="prevStrength89" aria-label="Предыдущий день">‹</button><input id="strengthDate89" aria-label="Дата тренировки" type="date" value="${d}" max="${todayKey()}"><button id="nextStrength89" aria-label="Следующий день" ${d>=todayKey()?'disabled':''}>›</button></div><p class="mb-muted">${ro?'Режим просмотра':'Вес в кг · повторы · комментарии'}</p>${w.exercises.map((e,i)=>`<section class="card"><div class="mb-line"><b>${safeText(name(e.id))}</b><button data-rmex="${i}" ${ro?'hidden':''}>×</button></div><small class="mb-muted">${safeText(previous89(S,e.id,d))}</small>${e.sets.map((set,j)=>`<div class="set89"><span>${j+1}</span><input aria-label="Вес, кг" type="number" min="0" max="1000" step="0.25" data-set="${i},${j},kg" value="${Number(set.kg)||0}" ${ro?'disabled':''}><input aria-label="Повторы" type="number" min="1" max="1000" step="1" data-set="${i},${j},reps" value="${Number(set.reps)||0}" ${ro?'disabled':''}><button data-rmset="${i},${j}" ${ro?'hidden':''}>×</button></div>`).join('')}<button class="mb-btn" data-addset="${i}" ${ro?'hidden':''}>+ Подход</button><input data-exnote="${i}" placeholder="Комментарий к упражнению" value="${safeText(e.note||'')}" ${ro?'disabled':''}></section>`).join('')}${ro?'':`<select id="ex89">${library.map(e=>`<option value="${safeText(e.id)}">${safeText(e.group)} · ${safeText(e.name)}</option>`).join('')}</select><button class="mb-btn" id="addEx89">+ Упражнение</button><button class="mb-btn" id="customEx89">+ Своё упражнение</button><button class="mb-btn" id="repeat89">Повторить прошлую тренировку</button><div class="mb-line"><span id="timer89">Отдых</span><button id="rest89">90 сек</button><button id="stop89">Стоп</button></div>`}</div><div class="chartcard str89"><h3>История и рекорды</h3><select id="chartEx89">${library.map(e=>`<option value="${safeText(e.id)}">${safeText(e.name)}</option>`).join('')}</select><div id="records89"></div></div><div class="chartcard str89"><h3>Комментарии тренера</h3><div id="coach89"></div></div>`;
+const changeDate=v=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||v>todayKey())return;activeDate=v;stripAnchor=v;renderAll();};el.querySelector('#strengthDate89').onchange=e=>changeDate(e.target.value);el.querySelector('#prevStrength89').onclick=()=>changeDate(addDays(d,-1));el.querySelector('#nextStrength89').onclick=()=>changeDate(addDays(d,1));const save=()=>{state.workouts89??={};state.workouts89[d]=w;if(w.exercises.some(e=>e.sets.length))state.modes[d]='train';saveStateImmediate();};const redraw=()=>{save();renderStrength89();};if(!ro){el.querySelector('#addEx89').onclick=()=>{const id=el.querySelector('#ex89').value;if(w.exercises.some(e=>e.id===id)){toast('Упражнение уже добавлено');return;}w.exercises.push({id,sets:[],note:''});redraw();};el.querySelector('#customEx89').onclick=()=>{const name=prompt('Название упражнения')?.trim();if(!name)return;const group=prompt('Группа мышц','Другое');if(group===null)return;state.exercises89??=[];const id=id89();state.exercises89.push({id,name:name.slice(0,80),group:group.slice(0,40)});w.exercises.push({id,sets:[],note:''});redraw();};el.querySelector('#repeat89').onclick=()=>{const p=Object.keys(S.workouts89||{}).filter(x=>x<d&&S.workouts89[x].exercises?.length).sort().at(-1);if(!p){toast('Нет предыдущей тренировки');return;}if(w.exercises.length&&!confirm('Заменить текущую тренировку списком упражнений без записанных подходов?'))return;w.exercises=S.workouts89[p].exercises.map(e=>({id:e.id,sets:[],note:''}));redraw();};el.querySelectorAll('[data-addset]').forEach(b=>b.onclick=()=>{const e=w.exercises[+b.dataset.addset],last=e.sets.at(-1)||workoutHistory89(S,e.id).filter(x=>x.date<d).at(-1)||{kg:0,reps:10};e.sets.push({kg:last.kg,reps:last.reps});redraw();});el.querySelectorAll('[data-set]').forEach(x=>x.onchange=()=>{const [i,j,k]=x.dataset.set.split(','),v=Number(x.value);if(!x.value.trim()||!Number.isFinite(v)||v< (k==='reps'?1:0)||v>1000||(k==='reps'&&!Number.isInteger(v))){toast('Проверь значение');x.value=w.exercises[i].sets[j][k];return;}w.exercises[i].sets[j][k]=v;save();const c=el.querySelector('#chartEx89');if(c)c.onchange();});el.querySelectorAll('[data-exnote]').forEach(x=>x.onchange=()=>{w.exercises[+x.dataset.exnote].note=x.value.slice(0,500);save();});el.querySelectorAll('[data-rmex]').forEach(b=>b.onclick=()=>{if(confirm('Удалить упражнение из тренировки?')){w.exercises.splice(+b.dataset.rmex,1);redraw();}});el.querySelectorAll('[data-rmset]').forEach(b=>b.onclick=()=>{const [i,j]=b.dataset.rmset.split(',').map(Number);w.exercises[i].sets.splice(j,1);redraw();});el.querySelector('#rest89').onclick=()=>{restUntil89=Date.now()+90000;clearInterval(restTimer89);restTimer89=setInterval(tickRest89,250);tickRest89();};el.querySelector('#stop89').onclick=()=>{restUntil89=0;clearInterval(restTimer89);tickRest89();};tickRest89();}
+const select=el.querySelector('#chartEx89');select.onchange=()=>renderRecords89(S,select.value,el.querySelector('#records89'));select.onchange();renderCoach89(el.querySelector('#coach89'),d);}
+function previous89(S,id,d){const a=workoutHistory89(S,id).filter(x=>x.date<d);const last=a.at(-1);return last?`Последний подход ${fmtDateShort(last.date)}: ${last.kg} кг × ${last.reps}`:'Первая запись';}
+function tickRest89(){const e=document.getElementById('timer89'),n=Math.max(0,Math.ceil((restUntil89-Date.now())/1000));if(e)e.textContent=restUntil89?(n?`${Math.floor(n/60)}:${pad2(n%60)}`:'Отдых завершён'):'Отдых';if(!n&&restUntil89){clearInterval(restTimer89);vibrate(100);restUntil89=0;}}
+function renderRecords89(S,id,e){const a=workoutHistory89(S,id);if(!a.length){e.innerHTML='<p class="mb-muted">Нет подходов.</p>';return;}const best=a.reduce((b,x)=>x.kg>b.kg?x:b),dates=[...new Set(a.map(x=>x.date))],points=dates.map((d,i)=>({x:i,y:Math.max(...a.filter(x=>x.date===d).map(x=>x.kg))}));e.innerHTML=`<div class="mb-line"><span>Максимальный записанный вес</span><b>${best.kg} кг × ${best.reps}</b></div><canvas style="width:100%;height:160px"></canvas><p class="mb-muted">Максимальный вес за тренировку; сравнивай с учётом повторений.</p>${dates.slice(-10).reverse().map(d=>`<div class="mb-line"><span>${fmtDateShort(d)}</span><b>${a.filter(x=>x.date===d).map(x=>`${x.kg}×${x.reps}`).join(' · ')}</b></div>`).join('')}`;drawLine(e.querySelector('canvas'),points,'#00cfa0',dates.map(fmtDateShort),-1);}
+function readCoach89(k){try{return JSON.parse(localStorage.getItem(k)||'{}')||{};}catch{return {};}}
+function renderCoach89(e,d){const ro=isReadOnly(),key='massBuilder89_coach_'+(ro?[activeClient.owner,activeClient.repo,activeClient.file].join('/'):'self'),notes=readCoach89(key);e.innerHTML=`<p class="mb-muted">Локальная заметка на этом устройстве; не отправляется клиенту.</p><textarea maxlength="1000" placeholder="Заметка на выбранную дату">${safeText(notes[d]||'')}</textarea><button class="mb-btn">Сохранить заметку</button>`;e.querySelector('button').onclick=()=>{notes[d]=e.querySelector('textarea').value;try{localStorage.setItem(key,JSON.stringify(notes));toast('Заметка сохранена');}catch{toast('Не удалось сохранить заметку');}};}
+
 loadState();
 loadTrainerSettings();
 applyTheme();
@@ -2578,7 +2616,7 @@ bindMealEvents();
 document.getElementById('scaleSeg').value=String(chartScale); if(!document.getElementById('scaleSeg').value){chartScale=28;document.getElementById('scaleSeg').value='28';}
 applyTrainerView();
 updateBackupInfo();
-settings85();
+settings85();settings89();
 if(trainerMode&&activeClient){const saved=clients.find(c=>c.owner===activeClient.owner&&c.repo===activeClient.repo&&c.file===activeClient.file);activeClient=null;applyTrainerView();if(saved)enterTrainerMode(saved);}
 
 try{
